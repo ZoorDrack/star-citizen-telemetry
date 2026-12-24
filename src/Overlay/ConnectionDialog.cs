@@ -61,8 +61,8 @@ internal sealed class ConnectionDialog : Form
         };
         Controls.Add(error);
 
-        AddLabel("История остаётся в памяти до выхода. Для температуры CPU", 282);
-        AddLabel("могут потребоваться PawnIO и права администратора.", 304);
+        AddLabel("Общее время игры сохраняется на этом компьютере.", 282);
+        AddLabel("Для CPU могут понадобиться PawnIO и права администратора.", 304);
         var demo = Button("Демо без игры", 24, 179, false);
         demo.Click += (_, _) => DialogResult = DialogResult.Retry;
         var connect = Button("Подключиться", 218, 262, true);

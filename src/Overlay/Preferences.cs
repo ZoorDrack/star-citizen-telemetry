@@ -6,7 +6,7 @@ namespace Relay;
 
 internal sealed class Preferences
 {
-    private static readonly string Folder = Path.Combine(
+    internal static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay");
     private static readonly string FileName = Path.Combine(Folder, "preferences.json");
 

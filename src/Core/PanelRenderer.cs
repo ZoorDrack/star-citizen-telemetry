@@ -93,6 +93,7 @@ public sealed partial class PanelRenderer : IDisposable
         Device(14, "CPU", s.Sensors.CpuLoad, s.Sensors.CpuTemp);
         Device(242, "GPU", s.Sensors.GpuLoad, s.Sensors.GpuTemp);
         Rect(228, 133, 1, 19, Border);
+        Durations(s.Playtime);
         Rect(0, CompactHeight - 1, Width, 1, Border);
         if (compact) return;
         Controls(history);
@@ -153,57 +154,69 @@ public sealed partial class PanelRenderer : IDisposable
             temperature >= 90 ? Hot : Cream, true, SKTextAlign.Right, 49);
     }
 
+    private void Durations(Playtime time)
+    {
+        Rect(14, 162, 428, 1, Border);
+        Rect(228, 170, 1, 18, Border);
+        Text(time.Finished ? "ПРОШЛЫЙ СЕАНС" : "СЕАНС", 14, 184, 13, Soft, true, width: 103);
+        Text(Playtime.Format(time.Session), 214, 185, 18, time.Finished ? White : Mint,
+            true, SKTextAlign.Right, 96);
+        Text("ВСЕГО В ИГРЕ", 242, 184, 13, Soft, true);
+        Text(Playtime.Format(time.Total), 442, 185, 18, Cream, true, SKTextAlign.Right, 108);
+    }
+
     private void Controls(Timeline h)
     {
-        Text(h.Current.At.ToString("HH:mm:ss"), 14, 191, 18, Cream, true);
-        Text(h.Live ? "Сейчас" : h.Playing ? "Повтор" : "Пауза", 103, 190, 14, h.Live ? Mint : Orange);
+        Text(h.Current.At.ToString("HH:mm:ss"), 14, CompactHeight + 27, 18, Cream, true);
+        Text(h.Live ? "Сейчас" : h.Playing ? "Повтор" : "Пауза", 103, CompactHeight + 26, 14, h.Live ? Mint : Orange);
         Tab("60 с", 232, 64, h.Period == Period.Minute, ControlId.Minute);
         Tab("10 мин", 300, 70, h.Period == Period.TenMinutes, ControlId.TenMinutes);
         Tab("Сеанс", 374, 68, h.Period == Period.Session, ControlId.Session);
 
-        Rect(14, 362, 73, 26, hover == ControlId.Play ? Border : Surface, 4);
+        Rect(14, BarY - 13, 73, 26, hover == ControlId.Play ? Border : Surface, 4);
         if (h.Live || h.Playing)
         {
-            Rect(24, 370, 3, 10, Cream);
-            Rect(29, 370, 3, 10, Cream);
+            Rect(24, BarY - 5, 3, 10, Cream);
+            Rect(29, BarY - 5, 3, 10, Cream);
         }
         else
         {
             using var path = new SKPath();
-            path.MoveTo(24, 369);
-            path.LineTo(33, 375);
-            path.LineTo(24, 381);
+            path.MoveTo(24, BarY - 6);
+            path.LineTo(33, BarY);
+            path.LineTo(24, BarY + 6);
             path.Close();
             paint.Color = Cream;
             canvas.DrawPath(path, paint);
         }
-        Text(h.Live || h.Playing ? "Пауза" : "Пуск", 40, 380, 13, White);
+        Text(h.Live || h.Playing ? "Пауза" : "Пуск", 40, BarY + 5, 13, White);
         Rect(ChartLeft, BarY - 1, ChartRight - ChartLeft, 2, Border);
         float pos = (float)h.Position * (ChartRight - ChartLeft);
         Rect(ChartLeft, BarY - 1, pos, 2, Orange);
         Rect(ChartLeft + pos - 2.5f, BarY - 6, 5, 12, Cream, 1);
-        Text("Сейчас", 442, 380, 14, hover == ControlId.Live ? White : Orange, true, SKTextAlign.Right);
+        Text("Сейчас", 442, BarY + 5, 14, hover == ControlId.Live ? White : Orange, true, SKTextAlign.Right);
     }
 
     private void Tab(string title, int x, int w, bool active, ControlId id)
     {
-        if (active || hover == id) Rect(x, 173, w, 25, active ? Orange.WithAlpha(36) : Surface, 4);
-        Text(title, x + w / 2f, 190, 14, active ? Orange : Soft, true, SKTextAlign.Center);
+        if (active || hover == id) Rect(x, CompactHeight + 9, w, 25, active ? Orange.WithAlpha(36) : Surface, 4);
+        Text(title, x + w / 2f, CompactHeight + 26, 14, active ? Orange : Soft, true, SKTextAlign.Center);
     }
 
     private void Details(Sample sample, bool locked)
     {
         var g = sample.Game;
-        Rect(14, 397, 428, 1, Border);
-        Detail(416, "Кадр / Main / Render, мс", $"{N(g.Frame, 2)}  /  {N(g.Main, 2)}  /  {N(g.Render, 2)}");
-        Detail(437, "GPU, мс   ·   VRAM / бюджет, ГиБ", $"{N(g.Gpu, 2)}   ·   {N(g.UsedGiB, 1)} / {N(g.BudgetGiB, 1)}");
-        Detail(458, "SRV мин–макс, мс / Hitches", $"{N(g.ServerMin, 1)}–{N(g.ServerMax, 1)}  /  {N(g.Hitches)}");
-        Detail(479, "Вх / вых, Мбит/с   ·   потери", $"{N(g.InMbps, 2)} / {N(g.OutMbps, 2)}   ·   {N(g.Loss, 2, "%")}");
-        Detail(500, "Локация", g.Location ?? "—", 330);
-        Detail(521, "Возможный предел", g.Limit ?? "—", accent: true);
-        Rect(0, 533, Width, 29, Surface);
-        Text(locked ? "Клики проходят в игру" : "Щелчок по графику — выбор момента", 14, 552, 13, Soft);
-        Text(locked ? "Ctrl+Alt+O — вернуть управление" : "ПКМ — меню", 442, 552, 13, Cream, true, SKTextAlign.Right);
+        Rect(14, BarY + 22, 428, 1, Border);
+        const int first = BarY + 41;
+        Detail(first, "Кадр / Main / Render, мс", $"{N(g.Frame, 2)}  /  {N(g.Main, 2)}  /  {N(g.Render, 2)}");
+        Detail(first + 21, "GPU, мс   ·   VRAM / бюджет, ГиБ", $"{N(g.Gpu, 2)}   ·   {N(g.UsedGiB, 1)} / {N(g.BudgetGiB, 1)}");
+        Detail(first + 42, "SRV мин–макс, мс / Hitches", $"{N(g.ServerMin, 1)}–{N(g.ServerMax, 1)}  /  {N(g.Hitches)}");
+        Detail(first + 63, "Вх / вых, Мбит/с   ·   потери", $"{N(g.InMbps, 2)} / {N(g.OutMbps, 2)}   ·   {N(g.Loss, 2, "%")}");
+        Detail(first + 84, "Локация", g.Location ?? "—", 330);
+        Detail(first + 105, "Возможный предел", g.Limit ?? "—", accent: true);
+        Rect(0, Height - 29, Width, 29, Surface);
+        Text(locked ? "Клики проходят в игру" : "Щелчок по графику — выбор момента", 14, Height - 10, 13, Soft);
+        Text(locked ? "Ctrl+Alt+O — вернуть управление" : "ПКМ — меню", 442, Height - 10, 13, Cream, true, SKTextAlign.Right);
     }
 
     private void Detail(int y, string name, string value, float width = 208, bool accent = false)

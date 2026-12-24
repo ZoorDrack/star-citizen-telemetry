@@ -3,7 +3,7 @@ namespace Relay;
 public sealed record Hardware(double? CpuLoad = null, double? CpuTemp = null,
     double? GpuLoad = null, double? GpuTemp = null);
 
-public sealed record Sample(DateTimeOffset At, Signal Data, Hardware Sensors, double? Jitter)
+public sealed record Sample(DateTimeOffset At, Signal Data, Hardware Sensors, double? Jitter, Playtime Playtime)
 {
     public Game Game => Data.Game;
 }
@@ -35,7 +35,7 @@ public sealed class Timeline
         _ => 0
     };
 
-    public void Add(DateTimeOffset at, Signal signal, Hardware sensors)
+    public void Add(DateTimeOffset at, Signal signal, Hardware sensors, Playtime playtime = default)
     {
         // JIT = rolling mean of absolute differences between successive RTT samples.
         double sum = 0;
@@ -49,7 +49,7 @@ public sealed class Timeline
             n++;
             current = previous;
         }
-        samples.Add(new(at, signal, sensors, n == 0 ? null : sum / n));
+        samples.Add(new(at, signal, sensors, n == 0 ? null : sum / n, playtime));
 
         // Bound memory even if left running for days.
         if (Count > 86400)

@@ -66,9 +66,11 @@ public class TimelineTests
     [Fact]
     public void HitTestingRespectsCompactModeAndEndpoints()
     {
-        Assert.Equal(ControlId.None, PanelLayout.Hit(110, 231, true));
-        Assert.Equal(ControlId.Seek, PanelLayout.Hit(110, 231, false));
-        Assert.Equal(ControlId.Live, PanelLayout.Hit(414, 374, false));
+        Assert.Equal(ControlId.None, PanelLayout.Hit(110, PanelLayout.ChartTop + 25, true));
+        Assert.Equal(ControlId.Seek, PanelLayout.Hit(110, PanelLayout.ChartTop + 25, false));
+        Assert.Equal(ControlId.Live, PanelLayout.Hit(414, PanelLayout.BarY, false));
+        Assert.Equal(ControlId.Session, PanelLayout.Hit(414, PanelLayout.CompactHeight + 20, false));
+        Assert.Equal(ControlId.None, PanelLayout.Hit(414, PanelLayout.CompactHeight - 15, false));
         Assert.Equal(0, PanelLayout.Fraction(-1));
         Assert.Equal(1, PanelLayout.Fraction(400));
     }

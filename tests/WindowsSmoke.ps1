@@ -29,6 +29,8 @@ function Get-RelayHeight([IntPtr] $Handle) {
     return $bounds.Bottom - $bounds.Top
 }
 
+$timePath = Join-Path $env:LOCALAPPDATA 'Relay\playtime.json'
+$before = if (Test-Path $timePath) { Get-Content -Raw -LiteralPath $timePath }
 $process = Start-Process $Executable -ArgumentList '--demo' -PassThru
 try {
     if (!$process.WaitForInputIdle(30000)) { throw 'Window failed to initialize' }
@@ -49,6 +51,8 @@ try {
     # WM_CLOSE, verify normal WinForms shutdown
     [void][RelayWindow]::PostMessage($handle, 0x0010, 0, 0)
     if (!$process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'Relay failed to exit cleanly' }
+    $after = if (Test-Path $timePath) { Get-Content -Raw -LiteralPath $timePath }
+    if ($before -cne $after) { throw 'Demo changed the real playtime counter' }
 } finally {
     if (!$process.HasExited) { $process.Kill() }
 }

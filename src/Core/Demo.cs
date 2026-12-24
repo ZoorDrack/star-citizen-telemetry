@@ -21,7 +21,8 @@ public sealed class Demo
             2.4 + Noise(.5), .18 + Noise(.04), "EU-042", "Everus Harbor");
         var hardware = new Hardware(57 + Wave(7) * 6 + Noise(3), 63 + Wave(12) * 3,
             gpu, 70 + Wave(9) * 2);
-        history.Add(at, new(Link.Demo, game), hardware);
+        var session = TimeSpan.FromSeconds(second);
+        history.Add(at, new(Link.Demo, game), hardware, new(session, TimeSpan.FromHours(128.5) + session));
     }
 
     public void Seed(Timeline history, DateTimeOffset now)

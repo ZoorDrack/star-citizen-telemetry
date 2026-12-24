@@ -82,6 +82,8 @@ public class TelemetryTests
 
         Assert.Equal(2, service.Calls);
         Assert.Equal([Link.Waiting, Link.DebugOff, Link.Online], signals.Select(s => s.Link));
+        Assert.True(signals.Last().InGame);
+        Assert.Equal(2UL, signals.Last().Sequence);
         var game = signals.Last().Game;
         Assert.Equal(86, game.Fps);
         Assert.Equal(11.25, game.Gpu);
@@ -113,6 +115,7 @@ public class TelemetryTests
             await stream.WriteAsync(frame);
             await stream.WriteAsync(frame);
             frame.Header.Sequence++;
+            frame.Game.State = GameState.InGame;
             frame.Game.Debug = new()
             {
                 Fps = 86,

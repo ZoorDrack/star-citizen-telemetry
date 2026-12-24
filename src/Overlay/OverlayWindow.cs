@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Drawing.Imaging;
+using System.Text.Json;
 using SkiaSharp;
 
 namespace Relay;
@@ -13,6 +15,9 @@ internal sealed partial class OverlayWindow : Form
     private readonly ContextMenuStrip menu = new();
     private HardwareMonitor? hardware;
     private GameConnection? connection;
+    private PlaytimeStore? playtimeStore;
+    private TimeSpan total;
+    private bool storageWarning;
     private Demo? demo;
     private bool locked, configuring, seeking;
     private Point? dragOffset;
@@ -62,7 +67,7 @@ internal sealed partial class OverlayWindow : Form
         if (configuring) return;
         configuring = true;
         SetLocked(false);
-        using var dialog = new ConnectionDialog(key, prefs, connection?.Latest.Link ?? Link.Waiting) { Icon = Icon };
+        using var dialog = new ConnectionDialog(key, prefs, connection?.Latest.Signal.Link ?? Link.Waiting) { Icon = Icon };
         var result = dialog.ShowDialog(this);
         configuring = false;
         if (result == DialogResult.OK)
@@ -80,8 +85,7 @@ internal sealed partial class OverlayWindow : Form
     private void Start(bool demoMode)
     {
         clock.Stop();
-        connection?.Dispose();
-        connection = null;
+        StopConnection();
         demo = null;
         history.Clear();
         if (demoMode)
@@ -94,7 +98,19 @@ internal sealed partial class OverlayWindow : Form
         else
         {
             hardware ??= new();
-            connection = new(key, prefs.Port);
+            if (playtimeStore == null && !storageWarning)
+            {
+                try
+                {
+                    playtimeStore = new(Path.Combine(Preferences.Folder, "playtime.json"));
+                    total = playtimeStore.SavedTotal;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    WarnStorage();
+                }
+            }
+            connection = new(key, prefs.Port, total);
             Tick();
         }
         clock.Start();
@@ -105,8 +121,39 @@ internal sealed partial class OverlayWindow : Form
     {
         if (demo != null) demo.Tick(history, DateTimeOffset.Now);
         else if (connection != null)
-            history.Add(DateTimeOffset.Now, connection.Latest, hardware!.Latest);
+        {
+            var snapshot = connection.Latest;
+            history.Add(DateTimeOffset.Now, snapshot.Signal, hardware!.Latest, snapshot.Time);
+            SaveTime(snapshot.Time.Total, flush: !snapshot.Signal.InGame);
+        }
         if (Visible) Invalidate();
+    }
+
+    private void StopConnection()
+    {
+        if (connection == null) return;
+        connection.Dispose();
+        SaveTime(connection.Latest.Time.Total, flush: true);
+        connection = null;
+    }
+
+    private void SaveTime(TimeSpan duration, bool flush)
+    {
+        total = duration;
+        try { playtimeStore?.Save(total, flush); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            WarnStorage();
+        }
+    }
+
+    private void WarnStorage()
+    {
+        if (storageWarning) return;
+        storageWarning = true;
+        tray.ShowBalloonTip(5000, "Relay — игровое время",
+            @"Нет доступа к playtime.json. Проверьте файл и права на папку %LOCALAPPDATA%\Relay.",
+            ToolTipIcon.Warning);
     }
 
     private void FitPanel()
@@ -206,11 +253,11 @@ internal sealed partial class OverlayWindow : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         clock.Stop();
+        StopConnection();
         tray.Visible = false;
         prefs.Left = Left;
         prefs.Top = Top;
         prefs.Save();
-        connection?.Dispose();
         hardware?.Dispose();
         renderer.Dispose();
         clock.Dispose();
@@ -225,11 +272,18 @@ internal sealed partial class OverlayWindow : Form
     {
         private readonly CancellationTokenSource stop = new();
         private readonly Task listener;
-        public volatile Signal Latest = new(Link.Waiting);
+        public sealed record Snapshot(Signal Signal, Playtime Time);
+        public volatile Snapshot Latest;
 
-        public GameConnection(string key, int port)
+        public GameConnection(string key, int port, TimeSpan total)
         {
-            listener = Task.Run(() => Telemetry.ListenAsync(key, port, value => Latest = value, stop.Token));
+            var tracker = new PlaytimeTracker(total);
+            var elapsed = Stopwatch.StartNew();
+            Latest = new(new(Link.Waiting), new(TimeSpan.Zero, total));
+            listener = Task.Run(() => Telemetry.ListenAsync(key, port, signal =>
+            {
+                Latest = new(signal, tracker.Observe(signal, elapsed.Elapsed));
+            }, stop.Token));
         }
 
         public void Dispose()

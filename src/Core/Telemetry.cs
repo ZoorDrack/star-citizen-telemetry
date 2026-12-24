@@ -28,9 +28,11 @@ public sealed record Game(
     }
 }
 
-public sealed record Signal(Link Link, Game Game)
+public sealed record Signal(Link Link, Game Game, GameState State = GameState.Unspecified, ulong? Sequence = null)
 {
     public Signal(Link link) : this(link, Game.Empty) { }
+
+    public bool InGame => State == GameState.InGame && Link is Link.Online or Link.DebugOff;
 
     public static Signal From(TelemetryStreamResponse frame)
     {
@@ -39,8 +41,10 @@ public sealed record Signal(Link Link, Game Game)
 
         var location = frame.Actor?.State?.Location?.Hierarchy.Select(x => Name(x.DisplayName))
             .LastOrDefault(x => x != null);
+        var state = frame.Game?.State ?? GameState.Unspecified;
+        var sequence = frame.Header?.Sequence;
         var d = frame.Game?.Debug;
-        if (d == null) return new(Link.DebugOff, new Game(Location: location));
+        if (d == null) return new(Link.DebugOff, new Game(Location: location), state, sequence);
 
         return new(Link.Online, new Game(
             Fps: Number(d.Fps), Frame: Number(d.FrameTimeMs),
@@ -51,7 +55,7 @@ public sealed record Signal(Link Link, Game Game)
             ServerMax: Number(d.Server?.MaxFrameTimeMs), Hitches: d.Server?.HitchCount,
             Ping: Number(d.Network?.PingMs), Loss: Number(d.Network?.PacketLossPercent),
             InMbps: d.Network?.BitsPerSecondIn / 1e6, OutMbps: d.Network?.BitsPerSecondOut / 1e6,
-            Shard: Name(d.ShardName) ?? Name(d.ShardId), Location: location));
+            Shard: Name(d.ShardName) ?? Name(d.ShardId), Location: location), state, sequence);
     }
 }
 
@@ -60,6 +64,7 @@ public sealed record Signal(Link Link, Game Game)
 public static class Telemetry
 {
     public const int DefaultPort = 2942;
+    public static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(6);
 
     public static bool ValidKey(string key) => key.Length is > 0 and <= 128 &&
         key.Trim() == key && key.All(c => c is >= ' ' and <= '~');
@@ -73,11 +78,10 @@ public static class Telemetry
         });
         var client = new GameTelemetryService.GameTelemetryServiceClient(channel);
         var headers = new Metadata { { "authorization", "Bearer " + key } };
-        var timeout = TimeSpan.FromSeconds(6);
         while (!stop.IsCancellationRequested)
         {
             using var stalled = CancellationTokenSource.CreateLinkedTokenSource(stop);
-            stalled.CancelAfter(timeout);
+            stalled.CancelAfter(FrameTimeout);
             try
             {
                 using var call = client.TelemetryStream(new(), headers, cancellationToken: stalled.Token);
@@ -86,7 +90,7 @@ public static class Telemetry
                 {
                     if (frame.Header != null && previous == frame.Header.Sequence) continue;
                     previous = frame.Header?.Sequence;
-                    stalled.CancelAfter(timeout);
+                    stalled.CancelAfter(FrameTimeout);
                     update(Signal.From(frame));
                 }
             }
