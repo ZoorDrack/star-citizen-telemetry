@@ -78,8 +78,8 @@ public sealed partial class PanelRenderer : IDisposable
         canvas.Clear(Background);
         Sample s = history.Current;
         Header(s, history.Live, compact, locked);
-        Headline(history, 0, "FPS", p => p.Game.Fps, 0);
-        Headline(history, 228, "SRV", p => p.Game.ServerFps, 1);
+        Headline(history, 0, ClientFps, 0);
+        Headline(history, 228, ServerFps, 1);
         Game g = s.Game;
         Metric(14, "MAIN", N(g.Main, 1));
         Metric(66, "RND", N(g.Render, 1));
@@ -97,9 +97,9 @@ public sealed partial class PanelRenderer : IDisposable
         Rect(0, CompactHeight - 1, Width, 1, Border);
         if (compact) return;
         Controls(history);
-        Graph(history, 0, "FPS", p => p.Game.Fps, 0);
-        Graph(history, 1, "SRV", p => p.Game.ServerFps, 1);
-        Graph(history, 2, "PING, мс", p => p.Game.Ping, 0);
+        Graph(history, 0, ClientFps, 1);
+        Graph(history, 1, ServerFps, 1);
+        Graph(history, 2, Ping, 0);
         Details(s, locked);
     }
 
@@ -130,12 +130,12 @@ public sealed partial class PanelRenderer : IDisposable
         for (int i = 0; i < 3; i++) Dot(432 + 5 * i, 15, 1.4f, hover == ControlId.Menu ? Orange : Soft);
     }
 
-    private void Headline(Timeline h, int x, string title, Func<Sample, double?> get, int digits)
+    private void Headline(Timeline h, int x, Series series, int digits)
     {
-        Text(title, x + 14, 61, 15, Orange, true);
+        Text(series.Label, x + 14, 61, 15, Orange, true);
         Mark(x + 16, 70);
-        Text(N(get(h.Current), digits), x + 49, 75, 39, Cream, true, width: 72);
-        Plot(h, h.StartAt(h.Index, Period.Minute), h.Index, get, x + 127, 44, 87, 34, Orange, true);
+        Text(N(series.Read(h.Current), digits), x + 49, 75, 39, Cream, true, width: 72);
+        Plot(h, h.StartAt(h.Index, Period.Minute), h.Index, series, x + 127, 44, 87, 34, Orange, true);
     }
 
     private void Metric(int x, string name, string value)

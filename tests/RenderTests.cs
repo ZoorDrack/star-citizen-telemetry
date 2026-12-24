@@ -27,10 +27,56 @@ public class RenderTests
         new Demo().Seed(timeline, now);
         renderer.Draw(canvas, timeline, compact);
         Assert.NotEqual(bitmap.GetPixel(10, 4 * scale), bitmap.GetPixel(10, 37 * scale));
+        SaveScreenshot(bitmap, (compact ? "compact" : "panel") + scale + ".png");
+    }
+
+    [Theory]
+    [InlineData(60, false)]
+    [InlineData(60, true)]
+    [InlineData(120, true)]
+    public void BothFpsPlotsKeepFractionalNoiseFlatAndRealDropsVisible(int baseline, bool drop)
+    {
+        var history = new Timeline();
+        for (int i = 0; i < 60; i++)
+        {
+            double fps = drop && i == 30 ? baseline / 2.0 : baseline + .2 * Math.Sin(i * .75);
+            history.Add(DateTimeOffset.UnixEpoch.AddSeconds(i),
+                new(Link.Demo, new(Fps: fps, Frame: 1000 / fps)), new());
+        }
+
+        using var renderer = new PanelRenderer();
+        using var bitmap = new SKBitmap(PanelLayout.Width, PanelLayout.Height);
+        using var canvas = new SKCanvas(bitmap);
+        renderer.Draw(canvas, history);
+        SaveScreenshot(bitmap, $"fps-{baseline}-{(drop ? "drop" : "stable")}.png");
+
+        // Measure the actual orange trace, excluding the cursor and the translucent fill.
+        int TraceHeight(int left, int top, int width, int height)
+        {
+            int first = height, last = -1;
+            for (int y = 0; y < height; y++)
+                for (int x = 2; x < width - 5; x++)
+                    if (bitmap.GetPixel(left + x, top + y).Red > 100)
+                    {
+                        first = Math.Min(first, y);
+                        last = Math.Max(last, y);
+                    }
+            Assert.True(last >= first, "Missing FPS trace");
+            return last - first;
+        }
+
+        int full = TraceHeight(PanelLayout.ChartLeft, PanelLayout.ChartTop,
+            PanelLayout.ChartRight - PanelLayout.ChartLeft, 46);
+        int mini = TraceHeight(127, 44, 87, 34);
+        Assert.InRange(full, drop ? 15 : 0, drop ? 19 : 2);
+        Assert.InRange(mini, drop ? 9 : 0, drop ? 13 : 2);
+    }
+
+    private static void SaveScreenshot(SKBitmap bitmap, string file)
+    {
         if (Environment.GetEnvironmentVariable("RELAY_SCREENSHOTS") is string output)
         {
             Directory.CreateDirectory(output);
-            var file = (compact ? "compact" : "panel") + scale + ".png";
             using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
             using var stream = File.Create(Path.Combine(output, file));
             png.SaveTo(stream);
