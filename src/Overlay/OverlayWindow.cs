@@ -39,7 +39,12 @@ internal sealed partial class OverlayWindow : Form
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => { Show(); SetLocked(false); Configure(); };
         tray.Visible = true;
-        menu.Opening += (_, _) => BuildMenu();
+        menu.Opening += (_, e) =>
+        {
+            BuildMenu();
+            // The initially empty ContextMenuStrip cancels its first opening by default.
+            e.Cancel = false;
+        };
         DpiChanged += (_, _) => BeginInvoke(FitPanel);
         clock.Tick += (_, _) => Tick();
         Shown += (_, _) =>

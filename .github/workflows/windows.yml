@@ -22,18 +22,9 @@ jobs:
       - run: dotnet restore --locked-mode
       - run: dotnet test tests/Relay.Tests.csproj -c Release --no-restore
       - run: dotnet publish src/Overlay/Relay.csproj -c Release --no-restore -o artifacts/Relay
-      - name: Launch the published GUI in demo mode
+      - name: Launch, switch the view and close the published GUI
         shell: pwsh
-        run: |
-          $process = Start-Process ./artifacts/Relay/Relay.exe -ArgumentList '--demo' -PassThru
-          try {
-            if (!$process.WaitForInputIdle(30000)) { throw "Window failed to initialize" }
-            Start-Sleep -Seconds 4
-            $process.Refresh()
-            if ($process.HasExited -or !$process.Responding) { throw "Relay is not responding" }
-          } finally {
-            if (!$process.HasExited) { $process.Kill() }
-          }
+        run: ./tests/WindowsSmoke.ps1 -Executable ./artifacts/Relay/Relay.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Relay-win-x64
