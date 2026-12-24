@@ -1,0 +1,124 @@
+using System.Runtime.InteropServices;
+
+namespace Relay;
+
+internal sealed partial class OverlayWindow
+{
+    private const int WmHotkey = 0x0312, ExStyle = -20;
+    private const long Transparent = 0x20, NoActivate = 0x08000000;
+    private const uint CtrlAltNoRepeat = 0x4003;
+    private readonly Dictionary<Keys, bool> shortcuts = [];
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterHotKey(nint handle, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(nint handle, int id);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetStyle(nint handle, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetStyle(nint handle, int index, nint value);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        foreach (var k in new[] { Keys.O, Keys.M, Keys.H })
+            shortcuts[k] = RegisterHotKey(Handle, (int)k, CtrlAltNoRepeat, (uint)k);
+        if (locked) ApplyMouseMode();
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        foreach (var pair in shortcuts)
+            if (pair.Value) UnregisterHotKey(Handle, (int)pair.Key);
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmHotkey && !configuring)
+        {
+            switch ((Keys)m.WParam.ToInt32())
+            {
+                case Keys.O: SetLocked(!locked); break;
+                case Keys.M: ToggleCompact(); break;
+                case Keys.H: Visible = !Visible; break;
+            }
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    private void ApplyOpacity()
+    {
+        // WinForms enables WS_EX_LAYERED below 100%, required for mouse pass-through.
+        Opacity = Math.Min(locked ? .99 : 1, prefs.Opacity / 100d);
+    }
+
+    private void ApplyMouseMode()
+    {
+        ApplyOpacity();
+        long style = GetStyle(Handle, ExStyle);
+        long bits = Transparent | NoActivate;
+        SetStyle(Handle, ExStyle, (nint)(locked ? style | bits : style & ~bits));
+    }
+
+    private void SetLocked(bool value)
+    {
+        if (value && !shortcuts.GetValueOrDefault(Keys.O))
+        {
+            MessageBox.Show("Ctrl+Alt+O занято другим приложением. Освободите сочетание и перезапустите Relay.", "Relay");
+            return;
+        }
+        locked = value;
+        Capture = false;
+        hover = ControlId.None;
+        if (locked) history.GoLive();
+        ApplyMouseMode();
+        Invalidate();
+    }
+
+    private void ToggleCompact()
+    {
+        prefs.Compact = !prefs.Compact;
+        if (prefs.Compact) history.GoLive();
+        FitPanel();
+    }
+
+    private void BuildMenu()
+    {
+        while (menu.Items.Count > 0) menu.Items[0].Dispose();
+        void Item(string text, Action run, bool check = false, Keys? shortcut = null)
+        {
+            var item = new ToolStripMenuItem(text) { Checked = check, Enabled = !configuring };
+            if (shortcut.HasValue && shortcuts.GetValueOrDefault(shortcut.Value))
+                item.ShortcutKeyDisplayString = "Ctrl+Alt+" + shortcut;
+            item.Click += (_, _) => run();
+            menu.Items.Add(item);
+        }
+
+        void Options(string text, int[] choices, int current, Action<int> set)
+        {
+            var item = new ToolStripMenuItem(text) { Enabled = !configuring };
+            foreach (int value in choices)
+            {
+                var option = new ToolStripMenuItem($"{value}%") { Checked = value == current };
+                option.Click += (_, _) => set(value);
+                item.DropDownItems.Add(option);
+            }
+            menu.Items.Add(item);
+        }
+
+        Item("Подключение к игре…", () => { Show(); Configure(); });
+        if (prefs.ProtectedKey != null)
+            Item("Забыть сохранённую фразу", () => { prefs.Remember(null); prefs.Save(); });
+        menu.Items.Add(new ToolStripSeparator());
+        Item("Компактный вид", ToggleCompact, prefs.Compact, Keys.M);
+        Item("Пропускать клики в игру", () => SetLocked(!locked), locked, Keys.O);
+        Item(Visible ? "Скрыть оверлей" : "Показать оверлей", () => Visible = !Visible, false, Keys.H);
+        Options("Масштаб", [75, 90, 100, 110, 125, 150, 175, 200], prefs.Zoom, v => { prefs.Zoom = v; FitPanel(); });
+        Options("Непрозрачность", [50, 65, 75, 85, 95, 100], prefs.Opacity, v => { prefs.Opacity = v; ApplyOpacity(); });
+        Item("Вернуть окно на основной экран", () => { Location = new(24, 24); FitPanel(); Show(); });
+        menu.Items.Add(new ToolStripSeparator());
+        Item("Выход", Close);
+    }
+}

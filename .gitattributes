@@ -1,0 +1,8 @@
+* text=auto
+*.cs text eol=lf
+*.csproj text eol=lf
+*.proto text eol=lf
+*.ttf binary
+*.png binary
+*.ico binary
+third_party/** -text

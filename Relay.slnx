@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/Relay.Core.csproj" />
+  </Folder>
+  <Folder Name="/src/Overlay/">
+    <Project Path="src/Overlay/Relay.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Relay.Tests.csproj" />
+  </Folder>
+</Solution>
