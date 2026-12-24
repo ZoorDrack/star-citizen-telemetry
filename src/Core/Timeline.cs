@@ -61,6 +61,17 @@ public sealed class Timeline
         if (Playing && ++cursor >= frozenEnd) GoLive();
     }
 
+    // Capture immutable samples on the UI thread before opening the save dialog.
+    // A paused graph ends at frozenEnd, but the complete history keeps growing.
+    public Sample[] Snapshot(bool visibleOnly)
+    {
+        if (!visibleOnly) return samples.ToArray();
+        int start = Start;
+        var result = new Sample[End - start + 1];
+        samples.CopyTo(start, result, 0, result.Length);
+        return result;
+    }
+
     public void SetPeriod(Period period)
     {
         Period = period;
