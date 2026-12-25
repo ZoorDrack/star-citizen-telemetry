@@ -66,6 +66,30 @@ try {
     Start-Sleep -Seconds 1
     $compact = Get-RelayHeight $handle
     if ($compact -ge $height -or $compact -le 0) { throw 'Compact mode did not resize the overlay' }
+
+    # Hide the demo and relaunch without --demo. The same compact window must
+    # return without a fresh connection dialog. Check that the listener stays active.
+    foreach ($attempt in 1..2) {
+        [void][RelayWindow]::PostMessage($handle, 0x0312, 72, 0)
+        Start-Sleep -Milliseconds 500
+        if ([RelayWindow]::IsWindowVisible($handle)) { throw 'Hide shortcut failed' }
+        $second = Start-Process $Executable -PassThru
+        try {
+            if (!$second.WaitForExit(15000) -or $second.ExitCode -ne 0) { throw 'Second launch did not exit cleanly' }
+        } finally {
+            if (!$second.HasExited) { $second.Kill() }
+            $second.Dispose()
+        }
+        for ($i = 0; $i -lt 50 -and ![RelayWindow]::IsWindowVisible($handle); $i++) {
+            Start-Sleep -Milliseconds 100
+        }
+        if ($process.HasExited -or ![RelayWindow]::IsWindowVisible($handle) -or
+            ![RelayWindow]::IsWindowEnabled($handle) -or (Get-RelayHeight $handle) -ne $compact) {
+            throw 'Relaunch did not restore the original compact overlay'
+        }
+        Write-Output "Relaunch $attempt restored original Relay PID $($process.Id)"
+    }
+
     Invoke-RelayHeaderClick $handle 405
     if ((Get-RelayHeight $handle) -ne $height) { throw 'Header arrow did not restore the full view' }
     Write-Output "Relay ignored the status click and switched from $height to $compact px and back"

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security;
 
 namespace Relay;
 
@@ -8,6 +9,7 @@ internal sealed partial class OverlayWindow
     private const long Transparent = 0x20, NoActivate = 0x08000000;
     private const uint CtrlAltNoRepeat = 0x4003;
     private readonly Dictionary<Keys, bool> shortcuts = [];
+    private readonly AutoStart autoStart = new(Application.ExecutablePath);
 
     [DllImport("user32.dll")]
     private static extern bool RegisterHotKey(nint handle, int id, uint modifiers, uint key);
@@ -17,6 +19,22 @@ internal sealed partial class OverlayWindow
     private static extern nint GetStyle(nint handle, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetStyle(nint handle, int index, nint value);
+    [DllImport("user32.dll")]
+    private static extern nint GetLastActivePopup(nint handle);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint handle);
+
+    internal void ShowExisting()
+    {
+        if (Disposing || IsDisposed) return;
+        if (locked) SetLocked(false);
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        FitPanel();
+        if (!Visible) Show();
+        if (!configuring) BringToFront();
+        // A modal connection, recovery or file dialog takes precedence over its owner.
+        SetForegroundWindow(configuring ? GetLastActivePopup(Handle) : Handle);
+    }
 
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -84,6 +102,28 @@ internal sealed partial class OverlayWindow
         FitPanel();
     }
 
+    private ToolStripMenuItem AutoStartItem()
+    {
+        var item = new ToolStripMenuItem("Автозапуск с Windows") { Enabled = !configuring };
+        try { item.Checked = autoStart.Enabled; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            item.Enabled = false;
+            item.Text += " (нет доступа)";
+            item.ToolTipText = e.Message;
+        }
+        item.Click += (_, _) =>
+        {
+            try { autoStart.Enabled = !item.Checked; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                MessageBox.Show(this, $"Не удалось изменить настройку автозапуска.\n{e.Message}", "Relay",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        return item;
+    }
+
     private void BuildMenu()
     {
         while (menu.Items.Count > 0) menu.Items[0].Dispose();
@@ -124,6 +164,7 @@ internal sealed partial class OverlayWindow
             v => { prefs.SrvThreshold = v; Invalidate(); }, " SRV");
         Item("Вернуть окно на основной экран", () => { Location = new(24, 24); FitPanel(); Show(); });
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(AutoStartItem());
         Item("Выход", Close);
     }
 }
