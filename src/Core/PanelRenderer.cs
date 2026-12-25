@@ -6,10 +6,12 @@ namespace Relay;
 /// <summary>Renders the same HUD into a Windows bitmap or an offscreen test surface.</summary>
 public sealed partial class PanelRenderer : IDisposable
 {
+    public const int DefaultFpsThreshold = 40, DefaultSrvThreshold = 7;
+
     private static readonly SKColor Background = new(8, 16, 25), Surface = new(17, 29, 42),
         Border = new(43, 58, 73), White = new(241, 245, 248), Cream = new(255, 239, 209),
         Soft = new(169, 188, 206), Muted = new(126, 150, 171), Orange = new(255, 155, 83),
-        Hot = new(255, 113, 90), Mint = new(98, 221, 202);
+        Hot = new(255, 113, 90), Mint = new(98, 221, 202), Alert = new(255, 90, 106);
     private readonly SKPaint paint = new() { IsAntialias = true };
     private readonly SKFont regular = Font("Regular"), bold = Font("Bold");
     private SKCanvas canvas = null!;
@@ -71,15 +73,16 @@ public sealed partial class PanelRenderer : IDisposable
     }
 
     public void Draw(SKCanvas target, Timeline history, bool compact = false,
-        bool locked = false, ControlId hovered = ControlId.None)
+        bool locked = false, ControlId hovered = ControlId.None,
+        int fpsThreshold = DefaultFpsThreshold, int srvThreshold = DefaultSrvThreshold)
     {
         canvas = target;
         hover = hovered;
         canvas.Clear(Background);
         Sample s = history.Current;
         Header(s, history.Live, compact, locked);
-        Headline(history, 0, ClientFps, 0);
-        Headline(history, 228, ServerFps, 1);
+        Headline(history, 0, ClientFps, 0, fpsThreshold);
+        Headline(history, 228, ServerFps, 1, srvThreshold);
         Game g = s.Game;
         Metric(14, "MAIN", N(g.Main, 1));
         Metric(66, "RND", N(g.Render, 1));
@@ -121,7 +124,7 @@ public sealed partial class PanelRenderer : IDisposable
         if (!live) status += "  /  АРХИВ";
         else if (locked) status += "  /  CTRL+ALT+O";
         Dot(112, 15, 3, color);
-        Text(status, 122, 19.5f, 12, hover == ControlId.Connect ? White : color, true, width: 155);
+        Text(status, 122, 19.5f, 12, color, true, width: 155);
         Text(s.Game.Shard ?? "—", 378, 20, 14, Cream, true, SKTextAlign.Right, 96);
         var arrow = hover == ControlId.Compact ? Orange : Soft;
         int direction = compact ? 1 : -1;
@@ -130,12 +133,45 @@ public sealed partial class PanelRenderer : IDisposable
         for (int i = 0; i < 3; i++) Dot(432 + 5 * i, 15, 1.4f, hover == ControlId.Menu ? Orange : Soft);
     }
 
-    private void Headline(Timeline h, int x, Series series, int digits)
+    private void Headline(Timeline h, int x, Series series, int digits, int threshold)
     {
-        Text(series.Label, x + 14, 61, 15, Orange, true);
-        Mark(x + 16, 70);
-        Text(N(series.Read(h.Current), digits), x + 49, 75, 39, Cream, true, width: 72);
-        Plot(h, h.StartAt(h.Index, Period.Minute), h.Index, series, x + 127, 44, 87, 34, Orange, true);
+        double? value = series.Read(h.Current);
+        bool low = value < threshold;
+        if (low) DrawAlert(x);
+        else Mark(x + 16, 70);
+        // Avoid displaying a red "40" when the measured rate was 39.9.
+        string number = N(value, digits);
+        if (low && number == N(threshold, digits)) number = $"<{threshold}";
+        Text(series.Label, x + 14, 61, 15, low ? Alert : Orange, true);
+        Text(number, x + 49, 75, 39, low ? Alert : Cream, true, width: 72);
+        Plot(h, h.StartAt(h.Index, Period.Minute), h.Index, series, x + 127, 44, 87, 34, Orange, true, threshold);
+    }
+
+    private void DrawAlert(int x)
+    {
+        var frame = SKRect.Create(x + 7.5f, 39.5f, 112, 42);
+        Rect(frame.Left, frame.Top, frame.Width, frame.Height, Alert.WithAlpha(22), 3);
+        using var glow = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 3);
+        using var outline = new SKPaint
+        {
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = 3,
+            Color = Alert.WithAlpha(92),
+            IsAntialias = true,
+            MaskFilter = glow
+        };
+        canvas.DrawRoundRect(frame, 3, 3, outline);
+        outline.MaskFilter = null;
+        outline.StrokeWidth = 1;
+        outline.Color = Alert.WithAlpha(200);
+        canvas.DrawRoundRect(frame, 3, 3, outline);
+        using var arrow = new SKPath();
+        arrow.MoveTo(x + 15, 66);
+        arrow.LineTo(x + 39, 66);
+        arrow.LineTo(x + 27, 76);
+        arrow.Close();
+        paint.Color = Alert;
+        canvas.DrawPath(arrow, paint);
     }
 
     private void Metric(int x, string name, string value)

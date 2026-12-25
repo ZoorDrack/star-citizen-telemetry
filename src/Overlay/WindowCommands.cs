@@ -96,12 +96,12 @@ internal sealed partial class OverlayWindow
             menu.Items.Add(item);
         }
 
-        void Options(string text, int[] choices, int current, Action<int> set)
+        void Options(string text, int[] choices, int current, Action<int> set, string unit = "%")
         {
             var item = new ToolStripMenuItem(text) { Enabled = !configuring };
             foreach (int value in choices)
             {
-                var option = new ToolStripMenuItem($"{value}%") { Checked = value == current };
+                var option = new ToolStripMenuItem($"{value}{unit}") { Checked = value == current };
                 option.Click += (_, _) => set(value);
                 item.DropDownItems.Add(option);
             }
@@ -118,6 +118,10 @@ internal sealed partial class OverlayWindow
         Item(Visible ? "Скрыть оверлей" : "Показать оверлей", () => Visible = !Visible, false, Keys.H);
         Options("Масштаб", [75, 90, 100, 110, 125, 150, 175, 200], prefs.Zoom, v => { prefs.Zoom = v; FitPanel(); });
         Options("Непрозрачность", [50, 65, 75, 85, 95, 100], prefs.Opacity, v => { prefs.Opacity = v; ApplyOpacity(); });
+        Options("Порог FPS", Preferences.FpsThresholds, prefs.FpsThreshold,
+            v => { prefs.FpsThreshold = v; Invalidate(); }, " FPS");
+        Options("Порог SRV", Preferences.SrvThresholds, prefs.SrvThreshold,
+            v => { prefs.SrvThreshold = v; Invalidate(); }, " SRV");
         Item("Вернуть окно на основной экран", () => { Location = new(24, 24); FitPanel(); Show(); });
         menu.Items.Add(new ToolStripSeparator());
         Item("Выход", Close);

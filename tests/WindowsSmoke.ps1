@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$Executable)
 $ErrorActionPreference = 'Stop'
 
 # Relay is a tool window and does not have a taskbar button. Locate the
-# visible window by title and check ownership before testing the hotkey.
+# visible window by title and check ownership before testing its controls.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -17,6 +17,10 @@ public static class RelayWindow {
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll")]
+    public static extern bool IsWindowEnabled(IntPtr handle);
+    [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr handle, out Rect rect);
+    [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr handle, out Rect rect);
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr handle, uint message, IntPtr wp, IntPtr lp);
@@ -27,6 +31,17 @@ function Get-RelayHeight([IntPtr] $Handle) {
     $bounds = [RelayWindow+Rect]::new()
     if (![RelayWindow]::GetWindowRect($Handle, [ref]$bounds)) { throw 'Window not found' }
     return $bounds.Bottom - $bounds.Top
+}
+
+function Invoke-RelayHeaderClick([IntPtr] $Handle, [int] $X) {
+    $bounds = [RelayWindow+Rect]::new()
+    if (![RelayWindow]::GetClientRect($Handle, [ref]$bounds)) { throw 'Window not found' }
+    $scale = $bounds.Right / 456.0
+    $point = ([int](15 * $scale) -shl 16) -bor [int]($X * $scale)
+    # WM_LBUTTONDOWN / WM_LBUTTONUP, addressed only to the test window.
+    if (![RelayWindow]::PostMessage($Handle, 0x0201, 1, $point) -or
+        ![RelayWindow]::PostMessage($Handle, 0x0202, 0, $point)) { throw 'Header click failed' }
+    Start-Sleep -Milliseconds 500
 }
 
 $timePath = Join-Path $env:LOCALAPPDATA 'Relay\playtime.json'
@@ -42,12 +57,18 @@ try {
         throw 'Relay has no visible overlay'
     }
     $height = Get-RelayHeight $handle
+    Invoke-RelayHeaderClick $handle 135
+    if (![RelayWindow]::IsWindowEnabled($handle) -or (Get-RelayHeight $handle) -ne $height) {
+        throw 'Status click opened a dialog or changed the view'
+    }
     # WM_HOTKEY, shortcut id M
     [void][RelayWindow]::PostMessage($handle, 0x0312, 77, 0)
     Start-Sleep -Seconds 1
     $compact = Get-RelayHeight $handle
     if ($compact -ge $height -or $compact -le 0) { throw 'Compact mode did not resize the overlay' }
-    Write-Output "Relay switched from $height to $compact px"
+    Invoke-RelayHeaderClick $handle 405
+    if ((Get-RelayHeight $handle) -ne $height) { throw 'Header arrow did not restore the full view' }
+    Write-Output "Relay ignored the status click and switched from $height to $compact px and back"
     # WM_CLOSE, verify normal WinForms shutdown
     [void][RelayWindow]::PostMessage($handle, 0x0010, 0, 0)
     if (!$process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'Relay failed to exit cleanly' }

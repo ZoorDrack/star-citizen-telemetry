@@ -9,11 +9,15 @@ internal sealed class Preferences
     internal static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Relay");
     private static readonly string FileName = Path.Combine(Folder, "preferences.json");
+    internal static readonly int[] FpsThresholds = [25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75];
+    internal static readonly int[] SrvThresholds = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
     public int Port { get; set; } = Telemetry.DefaultPort;
     public string? ProtectedKey { get; set; }
     public int Zoom { get; set; } = 100;
     public int Opacity { get; set; } = 95;
+    public int FpsThreshold { get; set; } = PanelRenderer.DefaultFpsThreshold;
+    public int SrvThreshold { get; set; } = PanelRenderer.DefaultSrvThreshold;
     public bool Compact { get; set; }
     public int Left { get; set; } = 24;
     public int Top { get; set; } = 24;
@@ -25,6 +29,8 @@ internal sealed class Preferences
             var p = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FileName)) ?? new();
             p.Zoom = Math.Clamp(p.Zoom, 75, 200);
             p.Opacity = Math.Clamp(p.Opacity, 50, 100);
+            if (!FpsThresholds.Contains(p.FpsThreshold)) p.FpsThreshold = PanelRenderer.DefaultFpsThreshold;
+            if (!SrvThresholds.Contains(p.SrvThreshold)) p.SrvThreshold = PanelRenderer.DefaultSrvThreshold;
             if (p.Port is < 1024 or > 65535) p.Port = Telemetry.DefaultPort;
             return p;
         }

@@ -179,7 +179,8 @@ internal sealed partial class OverlayWindow : Form
         {
             using var surface = SKSurface.Create(info, data.Scan0, data.Stride);
             surface.Canvas.Scale(scale);
-            renderer.Draw(surface.Canvas, history, prefs.Compact, locked, hover);
+            renderer.Draw(surface.Canvas, history, prefs.Compact, locked, hover,
+                prefs.FpsThreshold, prefs.SrvThreshold);
         }
         finally { bitmap.UnlockBits(data); }
         e.Graphics.DrawImageUnscaled(bitmap, 0, 0);
@@ -195,7 +196,6 @@ internal sealed partial class OverlayWindow : Form
         if (e.Button != MouseButtons.Left) return;
         switch (Hit(e))
         {
-            case ControlId.Connect: Configure(); return;
             case ControlId.Compact: ToggleCompact(); break;
             case ControlId.Menu: menu.Show(this, e.Location); break;
             case ControlId.Minute: history.SetPeriod(Period.Minute); break;

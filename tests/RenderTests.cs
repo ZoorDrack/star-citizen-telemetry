@@ -31,6 +31,82 @@ public class RenderTests
     }
 
     [Theory]
+    [InlineData(40d, 7d, false, false)]
+    [InlineData(39.9, 7d, true, false)]
+    [InlineData(89d, 5.1, false, true)]
+    [InlineData(20d, 6.99, true, true)]
+    [InlineData(0d, null, true, false)]
+    [InlineData(null, null, false, false)]
+    public void HeaderAlertsUseIndependentUnroundedMeasurements(double? fps, double? srv, bool clientLow, bool serverLow)
+    {
+        var history = new Timeline();
+        history.Add(DateTimeOffset.UnixEpoch, new(Link.Online, new(Fps: fps, ServerFps: srv)), new());
+        using var renderer = new PanelRenderer();
+        using var bitmap = new SKBitmap(PanelLayout.Width, PanelLayout.Height);
+        using var canvas = new SKCanvas(bitmap);
+        renderer.Draw(canvas, history);
+        if (clientLow && serverLow) SaveScreenshot(bitmap, "both-low.png");
+        if (fps == 39.9) SaveScreenshot(bitmap, "boundary.png");
+        // Check the down arrows and the two live markers independently.
+        Assert.Equal(clientLow, IsAlert(bitmap, 27, 69));
+        Assert.Equal(serverLow, IsAlert(bitmap, 255, 69));
+        Assert.Equal(clientLow, HasAlert(bitmap, 213, 215));
+        Assert.Equal(serverLow, HasAlert(bitmap, 441, 443));
+    }
+
+    [Fact]
+    public void CompactViewShowsTheSelectedSampleAndKeepsPastDipsOnTheTrace()
+    {
+        var history = new Timeline();
+        var now = new DateTimeOffset(2026, 12, 24, 19, 46, 22, TimeSpan.Zero);
+        new Demo().Seed(history, now);
+        var sample = history.Current;
+        void Add(double fps, double srv)
+        {
+            var game = sample.Game with { Fps = fps, Frame = 1000 / fps, ServerFps = srv };
+            history.Add(history.Current.At.AddSeconds(1), new(Link.Demo, game), sample.Sensors, sample.Playtime);
+        }
+        Add(35, 12);
+        Add(34, 11);
+        Add(36, 11);
+        for (int i = 0; i < 10; i++) Add(86 + 3 * Math.Sin(i), 11 + Math.Cos(i));
+        Add(89, 5.1);
+        using var renderer = new PanelRenderer();
+        using var bitmap = new SKBitmap(PanelLayout.Width, PanelLayout.CompactHeight);
+        using var canvas = new SKCanvas(bitmap);
+        renderer.Draw(canvas, history, compact: true);
+        SaveScreenshot(bitmap, "alerts.png");
+        Assert.False(IsAlert(bitmap, 27, 69));
+        Assert.True(IsAlert(bitmap, 255, 69));
+        Assert.True(HasAlert(bitmap, 127, 210));
+        history.Seek(1);
+        Add(60, 12);
+        renderer.Draw(canvas, history, compact: true);
+        Assert.True(IsAlert(bitmap, 255, 69));
+        history.GoLive();
+        renderer.Draw(canvas, history, compact: true);
+        Assert.False(IsAlert(bitmap, 255, 69));
+        Assert.True(HasAlert(bitmap, 355, 440));
+        renderer.Draw(canvas, history, compact: true, fpsThreshold: 65, srvThreshold: 13);
+        Assert.True(IsAlert(bitmap, 27, 69));
+        Assert.True(IsAlert(bitmap, 255, 69));
+    }
+
+    private static bool IsAlert(SKBitmap bitmap, int x, int y)
+    {
+        var pixel = bitmap.GetPixel(x, y);
+        return pixel.Red > 150 && pixel.Blue > pixel.Green;
+    }
+
+    private static bool HasAlert(SKBitmap bitmap, int left, int right)
+    {
+        for (int y = 44; y < 78; y++)
+            for (int x = left; x <= right; x++)
+                if (IsAlert(bitmap, x, y)) return true;
+        return false;
+    }
+
+    [Theory]
     [InlineData(60, false)]
     [InlineData(60, true)]
     [InlineData(120, true)]
@@ -50,7 +126,7 @@ public class RenderTests
         renderer.Draw(canvas, history);
         SaveScreenshot(bitmap, $"fps-{baseline}-{(drop ? "drop" : "stable")}.png");
 
-        // Measure the actual orange trace, excluding the cursor and the translucent fill.
+        // Measure the trace, excluding the cursor and the translucent fill.
         int TraceHeight(int left, int top, int width, int height)
         {
             int first = height, last = -1;

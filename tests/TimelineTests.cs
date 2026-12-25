@@ -63,6 +63,17 @@ public class TimelineTests
         Assert.Equal(2, history.Current.Game.Ping);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void HeaderDragsThroughStatusUpToTheViewAndMenuButtons(bool compact)
+    {
+        for (int x = 0; x < 388; x++)
+            Assert.Equal(ControlId.None, PanelLayout.Hit(x, 15, compact));
+        Assert.Equal(ControlId.Compact, PanelLayout.Hit(405, 15, compact));
+        Assert.Equal(ControlId.Menu, PanelLayout.Hit(437, 15, compact));
+    }
+
     [Fact]
     public void HitTestingRespectsCompactModeAndEndpoints()
     {

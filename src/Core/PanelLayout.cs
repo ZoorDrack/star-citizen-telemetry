@@ -2,7 +2,7 @@ namespace Relay;
 
 public enum ControlId
 {
-    None, Connect, Compact, Menu, Minute, TenMinutes, Session, Seek, Play, Live
+    None, Compact, Menu, Minute, TenMinutes, Session, Seek, Play, Live
 }
 
 // Device-independent coordinates, shared by the painter and window hit testing.
@@ -21,7 +21,6 @@ public static class PanelLayout
         {
             if (x >= 422) return ControlId.Menu;
             if (x >= 388) return ControlId.Compact;
-            if (x is >= 96 and < 288) return ControlId.Connect;
         }
         if (compact) return ControlId.None;
         if (y is >= CompactHeight + 6 and <= CompactHeight + 36 && x >= 230)

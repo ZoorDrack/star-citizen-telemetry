@@ -49,7 +49,7 @@ public sealed partial class PanelRenderer
     }
 
     private (double? Mean, double? Low, double? High) Plot(Timeline h, int start, int end,
-        Series series, int x, int y, int w, int height, SKColor color, bool mini)
+        Series series, int x, int y, int w, int height, SKColor color, bool mini, int? threshold = null)
     {
         int divisions = mini ? 4 : 5;
         for (int i = 0; i <= divisions; i++)
@@ -70,6 +70,7 @@ public sealed partial class PanelRenderer
         // Keep narrow spikes when displaying a long session. Separate missing samples
         // instead of interpolating across a connection loss.
         using var line = new SKPath();
+        using var dips = low < threshold ? new SKPath() : null;
         using var area = new SKPath();
         bool tracing = false;
         float firstX = 0, lastX = 0;
@@ -88,10 +89,21 @@ public sealed partial class PanelRenderer
             {
                 firstX = px;
                 line.MoveTo(px, py);
+                dips?.MoveTo(px, py);
                 area.MoveTo(px, py);
                 tracing = true;
             }
-            line.LineTo(px, py);
+            // Each segment takes the colour of the sample it leads to.
+            else if (dips != null && value < threshold)
+            {
+                dips.LineTo(px, py);
+                line.MoveTo(px, py);
+            }
+            else
+            {
+                line.LineTo(px, py);
+                dips?.MoveTo(px, py);
+            }
             area.LineTo(px, py);
             lastX = px;
         }
@@ -122,9 +134,15 @@ public sealed partial class PanelRenderer
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = mini ? 1.15f : 1.35f;
         canvas.DrawPath(line, paint);
+        if (dips != null)
+        {
+            paint.Color = Alert;
+            paint.StrokeWidth = 1.65f;
+            canvas.DrawPath(dips, paint);
+        }
         paint.Style = SKPaintStyle.Fill;
         if (mini && series.Read(h[end]) is double current)
-            Dot(x + w, series.Coordinate(current, low, high, y, height), 2, Cream);
+            Dot(x + w, series.Coordinate(current, low, high, y, height), 2, current < threshold ? Alert : Cream);
         return (sum / count, low, high);
     }
 }
