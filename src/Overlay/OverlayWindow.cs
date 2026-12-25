@@ -98,18 +98,7 @@ internal sealed partial class OverlayWindow : Form
         else
         {
             hardware ??= new();
-            if (playtimeStore == null && !storageWarning)
-            {
-                try
-                {
-                    playtimeStore = new(Path.Combine(Preferences.Folder, "playtime.json"));
-                    total = playtimeStore.SavedTotal;
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-                {
-                    WarnStorage();
-                }
-            }
+            if (playtimeStore == null && !storageWarning) LoadPlaytime();
             connection = new(key, prefs.Port, total);
             Tick();
         }
@@ -137,23 +126,56 @@ internal sealed partial class OverlayWindow : Form
         connection = null;
     }
 
+    private void LoadPlaytime()
+    {
+        string path = Path.Combine(Preferences.Folder, "playtime.json");
+        try
+        {
+            try { playtimeStore = new(path); }
+            catch (JsonException)
+            {
+                using var dialog = new PlaytimeRecoveryDialog { Icon = Icon };
+                configuring = true;
+                DialogResult result;
+                try { result = dialog.ShowDialog(this); }
+                finally { configuring = false; }
+                if (result != DialogResult.OK)
+                {
+                    WarnStorage("Файл повреждён. Время учитывается только в памяти. Для восстановления перезапустите Relay.");
+                    return;
+                }
+                playtimeStore = PlaytimeStore.Restore(path, dialog.Total);
+            }
+            total = playtimeStore.SavedTotal;
+            if (playtimeStore.Recovered)
+                tray.ShowBalloonTip(5000, "Relay — игровое время",
+                    $"Счётчик восстановлен из локальной копии. Всего в игре {Playtime.Format(total)}.", ToolTipIcon.Info);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            WarnStorage(@"Нет доступа к файлам игрового времени. Проверьте права на папку %LOCALAPPDATA%\Relay.");
+        }
+        catch (IOException e)
+        {
+            WarnStorage($"Не удалось загрузить счётчик. {e.Message}");
+        }
+    }
+
     private void SaveTime(TimeSpan duration, bool flush)
     {
         total = duration;
         try { playtimeStore?.Save(total, flush); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
         {
-            WarnStorage();
+            WarnStorage($"Не удалось записать игровое время. {e.Message}");
         }
     }
 
-    private void WarnStorage()
+    private void WarnStorage(string message)
     {
         if (storageWarning) return;
         storageWarning = true;
-        tray.ShowBalloonTip(5000, "Relay — игровое время",
-            @"Нет доступа к playtime.json. Проверьте файл и права на папку %LOCALAPPDATA%\Relay.",
-            ToolTipIcon.Warning);
+        tray.ShowBalloonTip(5000, "Relay — игровое время", message, ToolTipIcon.Warning);
     }
 
     private void FitPanel()

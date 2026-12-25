@@ -103,6 +103,31 @@ public sealed class TelemetryCsvTests : IDisposable
     }
 
     [Theory]
+    [InlineData(CsvFormat.Standard)]
+    [InlineData(CsvFormat.DecimalComma)]
+    public void RecoversTheLargestRealTotalFromBothCsvFormats(CsvFormat format)
+    {
+        var total = TimeSpan.FromHours(128) + TimeSpan.FromTicks(1234567);
+        Sample Row(Link link, TimeSpan time) => new(Start,
+            new(link, new(Location: "Палуба \"A\", вход; лифт\r\nЭтаж 1")), new(), null, new(TimeSpan.Zero, time));
+        TelemetryCsv.Save(FilePath, [
+            Row(Link.Online, total),
+            Row(Link.Demo, TimeSpan.FromHours(300)),
+            Row(Link.DebugOff, total - TimeSpan.FromSeconds(1))
+        ], format);
+        Assert.Equal(total, TelemetryCsv.ReadPlaytime(FilePath));
+    }
+
+    [Fact]
+    public void IgnoresDemoAndInvalidTotalsDuringRecovery()
+    {
+        File.WriteAllText(FilePath, "connection,total_playtime_s\nDemo,123456\nOnline,-30\nOnline,999999999999999999999\nOnline,");
+        Assert.Null(TelemetryCsv.ReadPlaytime(FilePath));
+        File.WriteAllText(FilePath, "session_s,connection\n35,Online");
+        Assert.Null(TelemetryCsv.ReadPlaytime(FilePath));
+    }
+
+    [Theory]
     [InlineData("=1+1")]
     [InlineData("  +42")]
     [InlineData("-1")]

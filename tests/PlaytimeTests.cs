@@ -116,7 +116,9 @@ public class PlaytimeTests
             Assert.Equal(TimeSpan.FromHours(128) + Seconds(1), reading.Total);
             store.Save(reading.Total, flush: true);
             Assert.Equal(reading.Total, new PlaytimeStore(path).SavedTotal);
-            Assert.Single(folder.GetFiles("*", SearchOption.AllDirectories));
+            Assert.Equal(2, folder.GetFiles("*", SearchOption.AllDirectories).Length);
+            Assert.True(File.Exists(path + ".bak"));
+            Assert.False(File.Exists(path + ".tmp"));
         }
         finally { folder.Delete(true); }
     }
