@@ -4,7 +4,7 @@ BEGIN;
 \ir schema.sql
 CREATE ROLE relay_fixture NOLOGIN NOSUPERUSER NOBYPASSRLS;
 GRANT USAGE ON SCHEMA relay TO relay_fixture;
-GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA relay TO relay_fixture;
+GRANT SELECT, INSERT ON relay.account, relay.device, relay.stream, relay.batch, relay.performance TO relay_fixture;
 SET LOCAL ROLE relay_fixture;
 SET LOCAL search_path = relay, pg_catalog;
 
