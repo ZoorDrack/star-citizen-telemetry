@@ -9,6 +9,21 @@ internal sealed class AutoStart(string executable, string registryPath = @"Softw
     private const string Name = "Relay (Star Citizen)";
     private readonly string command = $"\"{executable}\"";
 
+    public bool RequiresElevation
+    {
+        get
+        {
+            const string layers = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                using var key = hive.OpenSubKey(layers);
+                if (key?.GetValue(executable) is string flags &&
+                    flags.Split(' ').Contains("RUNASADMIN", StringComparer.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+    }
+
     // Read the actual registration each time the menu opens. A portable copy
     // launched from another folder can register its new location explicitly.
     public bool Enabled
