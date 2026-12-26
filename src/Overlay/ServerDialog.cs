@@ -16,6 +16,7 @@ internal sealed class ServerDialog : Form
     private readonly TextBox name = new() { Text = "Relay Desktop", MaxLength = 64 };
     private readonly TextBox code = new() { ReadOnly = true, TextAlign = HorizontalAlignment.Center };
     private readonly Button pair, transfer, discard, forget;
+    private readonly CheckBox sensors = new() { Text = "Отправлять нагрузку и температуру CPU и GPU" };
     private readonly LinkLabel web = new() { Text = "Устройства в Web ↗", LinkColor = Quiet, ActiveLinkColor = Accent };
     private readonly Label note, counters, status;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
@@ -33,7 +34,8 @@ internal sealed class ServerDialog : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new(570, 480);
+        int extra = demo ? 0 : 36;
+        ClientSize = new(570, 480 + extra);
         MaximizeBox = MinimizeBox = false;
         TopMost = true;
         BackColor = Ink;
@@ -72,24 +74,36 @@ internal sealed class ServerDialog : Form
         status = Caption("", 284);
         status.Height = 54;
         counters = Caption("", 341);
-        transfer = ActionButton("Начать отправку", 24, 390, 213, true);
+        sensors.Visible = !demo;
+        sensors.SetBounds(24, 374, 522, 30);
+        sensors.Checked = server.Upload is GameUpload { IncludeHardware: true, Status.Recording: true };
+        Controls.Add(sensors);
+        transfer = ActionButton("Начать отправку", 24, 390 + extra, 213, true);
         transfer.Click += (_, _) =>
         {
-            if (server.Upload?.Status.Recording == true) server.Upload.Finish();
-            else if (demo || ConfirmGameUpload()) server.Start(source);
+            if (server.Upload?.Status.Recording == true)
+            {
+                server.Upload.Finish();
+                sensors.Checked = false;
+            }
+            else if (demo || ConfirmGameUpload()) server.Start(source, sensors.Checked);
             UpdateStatus();
         };
-        discard = ActionButton("Очистить очередь", 247, 390, 180);
+        discard = ActionButton("Очистить очередь", 247, 390 + extra, 180);
         discard.Click += (_, _) =>
         {
             if (MessageBox.Show(this, "Удалить неподтверждённые пакеты из памяти? Поток может остаться незавершённым.",
                 "Relay Server", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) == DialogResult.Yes) server.Discard();
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            {
+                server.Discard();
+                sensors.Checked = false;
+            }
             UpdateStatus();
         };
-        var close = ActionButton("Закрыть", 437, 390, 109);
+        var close = ActionButton("Закрыть", 437, 390 + extra, 109);
         close.Click += (_, _) => Close();
-        Caption("Закрытие окна не останавливает передачу. Очередь хранится в памяти.", 445);
+        Caption("Закрытие окна не останавливает передачу. Очередь хранится в памяти.", 445 + extra);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
         timer.Tick += (_, _) => UpdateStatus();
@@ -101,7 +115,10 @@ internal sealed class ServerDialog : Form
     private bool ConfirmGameUpload() =>
         MessageBox.Show(this, $"Отправлять все новые кадры игры на ваш личный сервер?\n{server.Device!.Origin}\n\n" +
             "Полные кадры могут содержать идентификаторы, локации и события. Они сохраняются без фильтрации " +
-            "для личного анализа до удаления на сервере. Игровая фраза и показания датчиков ПК не отправляются.\n\n" +
+            "для личного анализа до удаления на сервере. Кодовая фраза игры остаётся на ПК.\n\n" +
+            (sensors.Checked
+                ? "В архив также попадут доступные показания общей нагрузки и температуры CPU и GPU примерно раз в секунду.\n\n"
+                : "Показания датчиков ПК не отправляются.\n\n") +
             "Запись продолжится при переподключении игры до остановки или выхода из Relay. " +
             "Лицензия SDK (§ 5) ограничивает передачу данных. Наличие локальной сети само по себе её не разрешает.\n\n" +
             "Подтверждаете, что это ваш личный сервер и вам разрешено передавать и хранить эти данные?",
@@ -200,6 +217,7 @@ internal sealed class ServerDialog : Form
         if (MessageBox.Show(this, "Забыть ключ на этом ПК? Для отзыва на сервере откройте «Устройства» в Web.",
             "Relay Server", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         server.Bind(null);
+        sensors.Checked = false;
         BindFields();
     }
 
@@ -231,13 +249,14 @@ internal sealed class ServerDialog : Form
             _ => "Начать отправку"
         };
         transfer.Enabled = server.Device != null && (recording || !pending);
+        sensors.Enabled = !recording && !pending;
         discard.Enabled = !recording && pending;
         forget.Enabled = !recording && !pending;
         status.Text = s?.Message ?? (demo
             ? "Каждую секунду отправляются новые демо-кадры и тестовые показания датчиков. История до запуска останется на ПК."
             : "Запись всех новых кадров игры для личного архива. Включайте только для своего сервера, если передача разрешена (§ 5 SDK).");
         counters.Text = s is { } value ?
-            $"В очереди {value.Pending}   ·   Подтверждено {value.Confirmed}   ·   Пропущено {(demo ? "замеров" : "кадров")} {value.SkippedTicks}" :
+            $"В очереди {value.Pending}   ·   Подтверждено {value.Confirmed}   ·   Пропущено замеров {value.SkippedTicks}" :
             demo ? $"Буфер на {DemoUpload.Capacity} замеров · передача выключена" :
             $"До {UploadQueue.Capacity} пакетов / {GameUpload.BufferMiB} МиБ в памяти · передача выключена";
     }

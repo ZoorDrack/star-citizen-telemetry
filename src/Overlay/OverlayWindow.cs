@@ -126,6 +126,7 @@ internal sealed partial class OverlayWindow : Form
             hardware ??= new();
             if (playtimeStore == null && !storageWarning) LoadPlaytime();
             connection = new(key, prefs.Port, total);
+            hardware.Sampled += connection.Capture.ReportHardware;
             Tick();
         }
         clock.Start();
@@ -155,6 +156,7 @@ internal sealed partial class OverlayWindow : Form
     private void StopConnection()
     {
         if (connection == null) return;
+        hardware!.Sampled -= connection.Capture.ReportHardware;
         connection.Dispose();
         SaveTime(connection.Latest.Time.Total, flush: true);
         connection = null;

@@ -13,6 +13,7 @@ internal sealed class HardwareMonitor : IDisposable
 
     public HardwareMonitor() => worker = Task.Run(() => MonitorAsync(stop.Token));
     public Hardware Latest => latest;
+    public event Action<Hardware, DateTimeOffset>? Sampled;
 
     private async Task MonitorAsync(CancellationToken token)
     {
@@ -51,7 +52,9 @@ internal sealed class HardwareMonitor : IDisposable
                     }
                     catch (Exception) { /* One inaccessible adapter must not hide the rest. */ }
                 }
-                latest = new(cpu, cpuTemp, gpu, gpuTemp);
+                var reading = new Hardware(cpu, cpuTemp, gpu, gpuTemp);
+                latest = reading;
+                Sampled?.Invoke(reading, DateTimeOffset.UtcNow);
             } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

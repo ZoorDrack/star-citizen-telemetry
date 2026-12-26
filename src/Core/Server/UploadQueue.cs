@@ -29,6 +29,7 @@ public abstract class UploadQueue : IDisposable
 
     private protected object Sync => queue;
     private protected bool Recording { get; private set; } = true;
+    private protected bool StreamOpen => stream != null;
     private protected bool Full => queue.Count >= capacity;
     private protected int QueuedBytes { get; private set; }
     private protected int PendingBytes { get; set; }

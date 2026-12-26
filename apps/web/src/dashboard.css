@@ -226,6 +226,27 @@ nav a:hover {
 .ink-gpu_temp {
   --ink: #78a8ff;
 }
+.sensor-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 13px 20px;
+  gap: 8px 26px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.sensor-summary b {
+  color: var(--ink);
+  margin-right: 5px;
+}
+.sensor-summary span:first-child,
+.sensor-note {
+  color: var(--quiet);
+  font-size: 13px;
+}
+.sensor-summary span:first-child {
+  margin-right: auto;
+}
 .graph {
   min-width: 0;
   padding: 17px 10px 12px;
@@ -349,6 +370,14 @@ nav a:hover {
   }
   .stat small {
     font-size: 11px;
+  }
+  .sensor-summary {
+    gap: 7px 14px;
+    font-size: 12px;
+    padding: 12px;
+  }
+  .sensor-summary span:first-child {
+    width: 100%;
   }
   .graph-title {
     flex-wrap: wrap;

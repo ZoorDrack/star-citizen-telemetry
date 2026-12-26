@@ -51,8 +51,9 @@ public class GameUploadTests
         }
     }
 
-    private static GameUpload Sender(Sink sink, int capacity = 10, int budget = 64 * 1024 * 1024)
-        => new(Device, sink, capacity, (_, _) => Task.CompletedTask, budget);
+    private static GameUpload Sender(Sink sink, int capacity = 10, int budget = 64 * 1024 * 1024,
+        bool includeHardware = false)
+        => new(Device, sink, capacity, (_, _) => Task.CompletedTask, budget, includeHardware);
 
     private static async Task Finish(GameUpload sender)
     {
@@ -141,6 +142,90 @@ public class GameUploadTests
         Assert.Equal(sink.Batches[0].StreamId, sink.Batches[1].StreamId);
         Assert.NotEqual(sink.Batches[0].StreamId, sink.Batches[2].StreamId);
         Assert.Equal(new long[] { 100, 200, 300 }, sink.Batches.SelectMany(b => b.Samples).Select(s => s.CapturedUnixMs));
+    }
+
+    [Fact]
+    public async Task HardwareRequiresOptInAndAnOpenGameStream()
+    {
+        var sink = new Sink();
+        var capture = new GameCapture();
+        var reading = new Hardware(41, 58, 76, 80);
+        void Poll(long time) => capture.ReportHardware(reading, DateTimeOffset.FromUnixTimeMilliseconds(time));
+
+        using var disabled = Sender(sink);
+        capture.Target = disabled;
+        disabled.Capture([1], 100);
+        Poll(101);
+        await Finish(disabled);
+        Assert.Equal(Wire.Sample.PayloadOneofCase.GameFrame, Assert.Single(Assert.Single(sink.Batches).Samples).PayloadCase);
+
+        using var enabled = Sender(sink, includeHardware: true);
+        capture.Target = enabled;
+        Poll(200);
+        enabled.Capture([2], 210);
+        Poll(220);
+        enabled.EndStream();
+        Poll(230);
+        enabled.Capture([3], 240);
+        Poll(250);
+        await Finish(enabled);
+        Poll(260);
+        Assert.Equal(3, sink.Batches.Count);
+        Assert.NotEqual(sink.Batches[1].StreamId, sink.Batches[2].StreamId);
+        Assert.Equal(new long[] { 100, 210, 220, 240, 250 },
+            sink.Batches.SelectMany(b => b.Samples).Select(s => s.CapturedUnixMs));
+    }
+
+    [Fact]
+    public async Task MixedPacketPreservesOriginalBytesAndPartialPollsAcrossRetry()
+    {
+        var sink = new Sink { LoseAck = true };
+        using var sender = Sender(sink, includeHardware: true);
+        var capture = new GameCapture { Target = sender };
+        byte[] raw = [0xf8, 0x07, 0x81, 0, 0x4a, 0, 0x0a, 2, 8, 1];
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(1500).ToOffset(TimeSpan.FromHours(5));
+        sender.Capture(raw, 1400);
+        capture.ReportHardware(new Hardware(0, 58.25, 100, 78), time);
+        sender.Capture(raw, 1550);
+        capture.ReportHardware(new Hardware(double.NaN, null, 36, double.PositiveInfinity), time.AddSeconds(1));
+        capture.ReportHardware(new Hardware(101, -5, -1, 150), time.AddSeconds(2));
+        capture.ReportHardware(new Hardware(), time.AddSeconds(3));
+        await Finish(sender);
+
+        Assert.Equal(2, sink.Bodies.Count);
+        Assert.Equal(sink.Bodies[0], sink.Bodies[1]);
+        var batch = Assert.Single(sink.Batches);
+        Assert.True(batch.FinalBatch);
+        Assert.False(batch.HasGameBuild);
+        Assert.Equal(new long[] { 1400, 1500, 1550, 2500 }, batch.Samples.Select(s => s.CapturedUnixMs));
+        Assert.Equal(raw, batch.Samples[0].GameFrame.ToByteArray());
+        Assert.Equal(raw, batch.Samples[2].GameFrame.ToByteArray());
+        Assert.Equal(new Wire.Hardware { CpuPercent = 0, CpuCelsius = 58.25f, GpuPercent = 100, GpuCelsius = 78 },
+            batch.Samples[1].Hardware);
+        Assert.Equal(new Wire.Hardware { GpuPercent = 36 }, batch.Samples[3].Hardware);
+        Assert.Equal(0, sender.Status.SkippedTicks);
+    }
+
+    [Fact]
+    public async Task HardwareUsesTheSameBatchAndBufferLimitsAsFrames()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sink = new Sink { Gate = gate.Task };
+        using var sender = Sender(sink, capacity: 1, includeHardware: true);
+        for (int i = 1; i <= 511; ++i) sender.Capture([42], i);
+        sender.CaptureHardware(new Hardware(CpuLoad: 0), 512);
+        sender.CaptureHardware(new Hardware(CpuLoad: 42), 513);
+        sender.Capture([43], 514);
+        sender.Finish();
+        gate.SetResult();
+        await Finish(sender);
+        Assert.Equal(512, sink.Batches[0].Samples.Count);
+        Assert.True(sink.Batches[0].Samples[511].Hardware.HasCpuPercent);
+        Assert.Equal(2, sender.Status.SkippedTicks);
+        var gap = Assert.Single(sink.Batches[1].Samples);
+        Assert.Equal(513, gap.CapturedUnixMs);
+        Assert.Equal(514, gap.Gap.EndUnixMs);
+        Assert.Equal(2, gap.Gap.LostSamples);
     }
 
     [Fact]

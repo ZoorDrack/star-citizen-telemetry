@@ -8,6 +8,9 @@ namespace Relay;
 public sealed class GameCapture
 {
     public volatile GameUpload? Target;
+
+    public void ReportHardware(Hardware reading, DateTimeOffset at) =>
+        Target?.CaptureHardware(reading, at.ToUnixTimeMilliseconds());
 }
 
 // The only producer of game samples is the local TelemetryStream reader.
@@ -20,11 +23,19 @@ public sealed class GameUpload : UploadQueue
     private const int TargetBytes = RelayPacket.MaxBody - 64 * 1024;
     private readonly int budget;
 
-    public GameUpload(ServerDevice device) : this(device, null, Capacity, Task.Delay) { }
+    public bool IncludeHardware { get; }
+
+    public GameUpload(ServerDevice device, bool includeHardware = false)
+        : this(device, null, Capacity, Task.Delay, includeHardware: includeHardware) { }
 
     internal GameUpload(ServerDevice device, HttpMessageHandler? handler, int capacity,
-        Func<TimeSpan, CancellationToken, Task> delay, int budget = BufferMiB * 1024 * 1024)
-        : base(device, handler, capacity, delay, demo: false) => this.budget = budget;
+        Func<TimeSpan, CancellationToken, Task> delay, int budget = BufferMiB * 1024 * 1024,
+        bool includeHardware = false)
+        : base(device, handler, capacity, delay, demo: false)
+    {
+        this.budget = budget;
+        IncludeHardware = includeHardware;
+    }
 
     // Takes ownership of the fresh gRPC payload. No UI conversion, deduplication
     // or re-encoding of the SDK message is permitted on the archive path.
@@ -33,22 +44,47 @@ public sealed class GameUpload : UploadQueue
         lock (Sync)
         {
             if (!Recording) return;
-            int size = payload.Length + 64;
-            if (PendingSamples > 0 && !Full && PendingBytes + size > TargetBytes) Flush();
-            if (Full || QueuedBytes + PendingBytes + size > budget)
-            {
-                if (PendingBytes > 0) Flush();
-                Skip(time, 1);
-                return;
-            }
-            var batch = Current();
-            batch.Samples.Add(new Wire.Sample
+            Append(new Wire.Sample
             {
                 CapturedUnixMs = time,
                 GameFrame = UnsafeByteOperations.UnsafeWrap(payload)
-            });
-            PendingBytes += size;
-            if (batch.Samples.Count >= 512 || PendingBytes >= TargetBytes) Flush();
+            }, payload.Length);
         }
+    }
+
+    // One sample per completed poll, never a copy per frame. A reading cannot
+    // open a stream or extend one after the gRPC reader closes it.
+    internal void CaptureHardware(Hardware reading, long time)
+    {
+        if (!IncludeHardware || time <= 0) return;
+        lock (Sync)
+        {
+            if (!Recording || !StreamOpen) return;
+            var hw = new Wire.Hardware();
+            if (reading.CpuLoad is >= 0 and <= 100) hw.CpuPercent = (float)reading.CpuLoad.Value;
+            if (reading.GpuLoad is >= 0 and <= 100) hw.GpuPercent = (float)reading.GpuLoad.Value;
+            if (reading.CpuTemp is > 0 and < 150) hw.CpuCelsius = (float)reading.CpuTemp.Value;
+            if (reading.GpuTemp is > 0 and < 150) hw.GpuCelsius = (float)reading.GpuTemp.Value;
+            int size = hw.CalculateSize();
+            if (size == 0) return;
+            Append(new Wire.Sample { CapturedUnixMs = time, Hardware = hw }, size);
+        }
+    }
+
+    // Both producers use the same lock, sequence, byte budget and loss accounting.
+    private void Append(Wire.Sample sample, int bytes)
+    {
+        int size = bytes + 64;
+        if (PendingSamples > 0 && !Full && PendingBytes + size > TargetBytes) Flush();
+        if (Full || QueuedBytes + PendingBytes + size > budget)
+        {
+            if (PendingBytes > 0) Flush();
+            Skip(sample.CapturedUnixMs, 1);
+            return;
+        }
+        var batch = Current();
+        batch.Samples.Add(sample);
+        PendingBytes += size;
+        if (batch.Samples.Count >= 512 || PendingBytes >= TargetBytes) Flush();
     }
 }

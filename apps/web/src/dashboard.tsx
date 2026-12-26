@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownToLine,
@@ -141,11 +141,13 @@ function useLive(ref: string, seconds: number, span?: Span) {
 }
 
 function Chart({
+  group,
   view,
   fields,
   title,
   percent = false,
 }: {
+  group: string;
   view: View;
   fields: Metric[];
   title: string;
@@ -155,6 +157,7 @@ function Chart({
   const chart = useRef<charts.ECharts | null>(null);
   useEffect(() => {
     const instance = charts.init(node.current);
+    instance.group = group;
     chart.current = instance;
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(node.current!);
@@ -162,7 +165,7 @@ function Chart({
       observer.disconnect();
       instance.dispose();
     };
-  }, []);
+  }, [group]);
   const key = fields.join(',');
   useEffect(() => {
     const points = view.points;
@@ -194,7 +197,8 @@ function Chart({
           backgroundColor: '#102437',
           borderColor: '#355368',
           textStyle: { color: '#e0f3ff', fontSize: 12 },
-          valueFormatter: (v: number) => format(v) + ' ' + unit,
+          valueFormatter: (v: unknown) =>
+            typeof v === 'number' && Number.isFinite(v) ? format(v) + ' ' + unit : '—',
         },
         xAxis: {
           type: 'category',
@@ -221,14 +225,19 @@ function Chart({
         },
         series: fields.map((field) => {
           const [name, color] = metrics[field];
+          const data = times.map((t) => {
+            const p = byTime.get(t);
+            return !p || p.gap ? null : p[field];
+          });
           return {
             name,
             type: 'line',
-            data: times.map((t) => {
-              const p = byTime.get(t);
-              return !p || p.gap ? null : p[field];
-            }),
-            showSymbol: points.length <= 2 || points.filter((p) => p[field] != null).length * 2 < count,
+            data,
+            // A one-second sensor poll may be isolated between 50 ms game buckets.
+            showSymbol:
+              count <= 2 || data.some((v, i) => v != null && data[i - 1] == null && data[i + 1] == null),
+            // ECharts otherwise hides isolated points whose axis label was skipped.
+            showAllSymbol: true,
             symbolSize: 6,
             connectNulls: false,
             itemStyle: { color },
@@ -310,6 +319,11 @@ function Rebuild({ stream, version }: { stream: Stream; version: number }) {
 }
 
 export default function Dashboard() {
+  const group = useId();
+  useEffect(() => {
+    charts.connect(group);
+    return () => charts.disconnect(group);
+  }, [group]);
   const [initial] = useState(selection);
   const [ref, setRef] = useState(initial.ref);
   const [span, setSpan] = useState<Span | undefined>(initial.span);
@@ -332,6 +346,9 @@ export default function Dashboard() {
   const live =
     stream && !stream.closed && view && view.serverTime + age - Date.parse(stream.receivedAt) < 5500;
   const pending = stream ? Number(stream.batches) - Number(stream.projected) - Number(stream.errors) : 0;
+  const hardware = view?.points
+    .filter((p) => !p.gap && (p.cpu != null || p.gpu != null || p.cpu_temp != null || p.gpu_temp != null))
+    .at(-1);
   const last = view?.points.at(-1);
   const sample = (field: Metric) => format(last?.gap ? null : last?.[field]);
   async function toggle() {
@@ -487,17 +504,33 @@ export default function Dashboard() {
               </div>
             ))}
           </div>
+          {stream.source === 'game' &&
+            (hardware ? (
+              <div className="panel sensor-summary">
+                <span>Датчики ПК · {clock(hardware.time)}</span>
+                <span className="ink-cpu">
+                  <b>CPU</b> {format(hardware.cpu)} % · {format(hardware.cpu_temp)} °C
+                </span>
+                <span className="ink-gpu">
+                  <b>GPU</b> {format(hardware.gpu)} % · {format(hardware.gpu_temp)} °C
+                </span>
+              </div>
+            ) : (
+              <p className="sensor-note">
+                За этот период нет показаний CPU и GPU. Передачу можно включить в Relay перед началом записи.
+              </p>
+            ))}
           <div className="graphs">
-            <Chart view={view} fields={['fps', 'srv']} title="Частота кадров · FPS" />
-            <Chart view={view} fields={['ping']} title="Задержка · мс" />
-            {stream.source !== 'game' && (
+            <Chart group={group} view={view} fields={['fps', 'srv']} title="Частота кадров · FPS" />
+            <Chart group={group} view={view} fields={['ping']} title="Задержка · мс" />
+            {(hardware || stream.source !== 'game') && (
               <>
-                <Chart view={view} fields={['cpu', 'gpu']} title="Загрузка · %" percent />
-                <Chart view={view} fields={['cpu_temp', 'gpu_temp']} title="Температура · °C" />
+                <Chart group={group} view={view} fields={['cpu', 'gpu']} title="Загрузка · %" percent />
+                <Chart group={group} view={view} fields={['cpu_temp', 'gpu_temp']} title="Температура · °C" />
               </>
             )}
-            <Chart view={view} fields={['frame', 'gpu_frame']} title="Время кадра · мс" />
-            <Chart view={view} fields={['loss']} title="Потери пакетов · %" />
+            <Chart group={group} view={view} fields={['frame', 'gpu_frame']} title="Время кадра · мс" />
+            <Chart group={group} view={view} fields={['loss']} title="Потери пакетов · %" />
           </div>
           <div className="panel archive">
             <div>

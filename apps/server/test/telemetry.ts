@@ -253,4 +253,58 @@ export async function checkPipeline(
   assert.deepEqual(bytes, compressed);
   assert.deepEqual(decodeBatch(bytes).samples, game.samples);
   assert.equal(await archiveInfo(db, other, captured.ref), undefined);
+
+  // The hardware clock is independent of frame arrival. Combine the two in
+  // a session, keeping missing fields distinct from legitimate zero loads.
+  const mixed = {
+    ...game,
+    streamId: randomUUID(),
+    samples: [
+      sample(10000, 50, 3),
+      {
+        capturedUnixMs: '10030',
+        hardware: { cpuPercent: 0, cpuCelsius: 65.5, gpuPercent: 98, gpuCelsius: 72 },
+      },
+      sample(10048, 52, 3),
+      sample(11000, 53, 3),
+      { capturedUnixMs: '11034', hardware: { gpuPercent: 40 } },
+      sample(11090, 54, 3),
+    ],
+  };
+  const upload = encodeBatch(mixed);
+  const personal = await persist(db, source, decodeBatch(upload), upload, 0n);
+  assert.ok(await processOne(db));
+  const overview = await dashboard(personal.ref);
+  assert.equal(overview.points.length, 2);
+  assert.deepEqual(
+    overview.points.map((p: Record<string, number | null>) => [
+      p.time,
+      p.fps,
+      p.cpu,
+      p.cpu_temp,
+      p.gpu,
+      p.gpu_temp,
+    ]),
+    [
+      [10000, 51, 0, 65.5, 98, 72],
+      [11000, 53.5, null, null, 40, null],
+    ],
+  );
+  const filter = '&from=10000&to=11091&session=1';
+  const detail = await dashboard(personal.ref, filter);
+  assert.equal(detail.bucket, 50);
+  assert.deepEqual(detail.points, (await dashboard(personal.ref, '&from=10000&to=11091')).points);
+  assert.equal(detail.points[0].cpu, 0);
+  assert.equal(detail.points[0].fps, 51);
+  assert.equal(detail.points[1].gpu, 40);
+  assert.equal(detail.points[2].gpu, null);
+  const getSession = async () =>
+    (await get('sessions')).json().sessions.find((s: { ref: string }) => s.ref === personal.ref);
+  assert.equal((await getSession()).playedMs, '1090');
+  assert.equal((await rebuild(personal.ref)).statusCode, 202);
+  assert.ok(await rebuildOne(db));
+  assert.deepEqual((await dashboard(personal.ref, filter)).points, detail.points);
+  assert.equal((await getSession()).playedMs, '1090');
+  assert.deepEqual((await get('archives/' + personal.ref)).rawPayload.subarray(54, -32), upload);
+  assert.equal(await archiveInfo(db, other, personal.ref), undefined);
 }

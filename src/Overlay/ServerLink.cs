@@ -12,7 +12,12 @@ internal sealed class ServerLink(Preferences prefs) : IDisposable
         { Failed: true } => "Relay Server · ошибка отправки…",
         { Recording: true, SkippedTicks: > 0 } => "Relay Server · есть пропуски…",
         { Pending: > 1 } state => $"Relay Server · в очереди {state.Pending}…",
-        { Recording: true } => Upload is GameUpload ? "Relay Server · запись игры…" : "Relay Server · отправка демо…",
+        { Recording: true } => Upload switch
+        {
+            GameUpload { IncludeHardware: true } => "Relay Server · игра и датчики ПК…",
+            GameUpload => "Relay Server · запись игры…",
+            _ => "Relay Server · отправка демо…"
+        },
         { Pending: > 0 } => "Relay Server · завершение…",
         _ => "Relay Server…"
     };
@@ -25,7 +30,7 @@ internal sealed class ServerLink(Preferences prefs) : IDisposable
         prefs.RememberDevice(device);
     }
 
-    public void Start(GameCapture? source)
+    public void Start(GameCapture? source, bool includeHardware)
     {
         if (Device == null || Upload?.Status is { Recording: true } or { Pending: > 0 }) return;
         Discard();
@@ -33,7 +38,7 @@ internal sealed class ServerLink(Preferences prefs) : IDisposable
         else
         {
             capture = source;
-            Upload = capture.Target = new GameUpload(Device);
+            Upload = capture.Target = new GameUpload(Device, includeHardware);
         }
     }
 
