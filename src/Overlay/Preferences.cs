@@ -71,8 +71,8 @@ internal sealed class Preferences
         }
     }
 
-    // Bind the server origin, device identifier and bearer key together. A local
-    // edit to a plain-text address must never redirect an existing credential.
+    // Bind the origin, identifier, key and both upload choices together. Plain-text
+    // edits cannot redirect a credential or enable automatic uploads.
     private static readonly byte[] DevicePurpose = "Relay.ServerDevice.v1"u8.ToArray();
 
     public ServerDevice? LoadDevice()
@@ -112,10 +112,10 @@ internal sealed class Preferences
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
-        Save();
+        Save(deviceChanged: true);
     }
 
-    public void Save()
+    public void Save(bool deviceChanged = false)
     {
         try
         {
@@ -125,7 +125,10 @@ internal sealed class Preferences
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show("Не удалось сохранить изменения в " + FileName, "Relay");
+            var warning = deviceChanged
+                ? "\nПри следующем запуске могут действовать прежняя привязка и настройки автоотправки. Для блокировки отзовите доступ в Web."
+                : "";
+            MessageBox.Show("Не удалось сохранить изменения в " + FileName + warning, "Relay");
         }
     }
 }

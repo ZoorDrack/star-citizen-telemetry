@@ -5,7 +5,7 @@ using Wire = Relay.Ingest.V1;
 namespace Relay;
 
 public readonly record struct UploadStatus(int Pending, long Confirmed, long SkippedTicks,
-    bool Recording, bool Failed, string Message);
+    bool Recording, bool Failed, string Message, bool StreamOpen, bool Paused);
 
 // One immutable server binding. Only the worker compresses and sends data.
 // The in-flight batch stays at the head until all three ACK fields match.
@@ -30,6 +30,7 @@ public abstract class UploadQueue : IDisposable
     private protected object Sync => queue;
     private protected bool Recording { get; private set; } = true;
     private protected bool StreamOpen => stream != null;
+    private protected bool Paused { get; set; }
     private protected bool Full => queue.Count >= capacity;
     private protected int QueuedBytes { get; private set; }
     private protected int PendingBytes { get; set; }
@@ -61,7 +62,7 @@ public abstract class UploadQueue : IDisposable
         get
         {
             lock (Sync) return new(queue.Count + (pending == null ? 0 : 1), confirmed, skipped,
-                Recording, failed, message);
+                Recording, failed, message, StreamOpen, Recording && Paused);
         }
     }
 
@@ -111,12 +112,9 @@ public abstract class UploadQueue : IDisposable
     // A reconnect closes only the current RPC, not the device's delivery worker.
     // Failed connection attempts never create streams. While full, coalesce losses
     // instead of adding a new terminal packet for every unsuccessful reconnect.
-    internal void EndStream()
+    private protected void CloseStream()
     {
-        lock (Sync)
-        {
-            if (Recording && (stream != null || (gap != null && !Full))) Flush(final: true);
-        }
+        if (Recording && (stream != null || (gap != null && !Full))) Flush(final: true);
     }
 
     public void Finish()

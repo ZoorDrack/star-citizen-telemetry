@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -97,13 +98,18 @@ public class GameUploadTests
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await app.StartAsync(cts.Token);
         var sink = new Sink { LoseAck = true };
-        using var sender = Sender(sink);
+        using var link = new ServerLink(Device.WithOptions(true, false), _ => Assert.Fail("Unexpected save"),
+            d => Sender(sink, includeHardware: d.IncludeHardware));
+        var capture = link.PrepareGame();
+        var sender = Assert.IsType<GameUpload>(capture.Target);
+        Assert.False(sender.Status.StreamOpen);
+        Assert.Empty(sink.Bodies);
         var updates = new List<ulong?>();
         await Telemetry.ListenAsync("local secret", new Uri(app.Urls.Single()).Port, signal =>
         {
             updates.Add(signal.Sequence);
             if (signal.Sequence == 2) cts.Cancel();
-        }, cts.Token, new GameCapture { Target = sender });
+        }, cts.Token, capture);
         await app.StopAsync();
         await Finish(sender);
         Assert.Equal(new ulong?[] { 1, null, 2 }, updates);
@@ -121,6 +127,149 @@ public class GameUploadTests
             Assert.Equal(payloads[i], sample.GameFrame.ToByteArray());
             Assert.True(sample.CapturedUnixMs > 0);
         }
+    }
+
+    [Fact]
+    public async Task RestoresDeviceChoicesWithoutEnablingOlderOrNewPairings()
+    {
+        // Preferences encrypts this entire JSON document as one DPAPI payload.
+        var saved = JsonSerializer.SerializeToUtf8Bytes(new { Device.Id, Device.Origin, Device.Name, Device.Token });
+        ServerDevice? Load() => JsonSerializer.Deserialize<ServerDevice>(saved);
+        void Save(ServerDevice? value) => saved = JsonSerializer.SerializeToUtf8Bytes(value);
+        using (var old = new ServerLink(Load(), Save))
+        {
+            Assert.False(old.Device!.AutoUpload);
+            Assert.False(old.Device.IncludeHardware);
+            Assert.Null(old.PrepareGame().Target);
+            old.SetHardware(true);
+            Assert.Null(old.Upload);
+        }
+        var sink = new Sink();
+        GameUpload Create(ServerDevice d) => Sender(sink, includeHardware: d.IncludeHardware);
+        using (var manual = new ServerLink(Load(), Save, Create))
+        {
+            var capture = manual.PrepareGame();
+            Assert.Null(capture.Target);
+            manual.Start(capture);
+            var active = Assert.IsType<GameUpload>(manual.Upload);
+            Assert.True(active.IncludeHardware);
+            manual.SetAutomatic(capture, true);
+            Assert.Same(active, capture.Target);
+            Assert.True(await manual.EndAsync(_ => false));
+            Assert.Null(capture.Target);
+        }
+        using (var restored = new ServerLink(Load(), Save, Create))
+        {
+            Assert.Equal(Device.Id, restored.Device!.Id);
+            Assert.Equal(Device.Origin, restored.Device.Origin);
+            Assert.Equal(Device.Token, restored.Device.Token);
+            Assert.True(restored.Device.AutoUpload);
+            Assert.Null(restored.Upload); // Starting Relay or opening a demo is not a game connection.
+            var capture = restored.PrepareGame();
+            Assert.True(capture.Target!.IncludeHardware);
+            capture.ReportHardware(new Hardware(70), DateTimeOffset.UtcNow);
+            capture.Target.EndStream(); // No frames, e.g. game unavailable or incorrect key.
+            Assert.True(await restored.EndAsync(_ => false));
+            Assert.Empty(sink.Bodies);
+            restored.Bind(null);
+            Assert.Null(Load());
+            Assert.Null(restored.PrepareGame().Target);
+            restored.Bind(Device.WithOptions(true, true));
+            Assert.False(Load()!.AutoUpload);
+            Assert.False(Load()!.IncludeHardware);
+            Assert.Null(restored.PrepareGame().Target);
+        }
+    }
+
+    [Fact]
+    public async Task PauseSuppressesFramesAndHardwareUntilResumeOrAnotherRpcWithoutLosingBacklog()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sink = new Sink { Gate = gate.Task };
+        var original = Device.WithOptions(true, true);
+        using var link = new ServerLink(original, _ => Assert.Fail("Pause must not change preferences"),
+            d => Sender(sink, includeHardware: d.IncludeHardware));
+        var capture = link.PrepareGame();
+        var sender = capture.Target!;
+        sender.Capture([1], 100);
+        link.Stop();
+        Assert.True(sender.Status.Paused);
+        Assert.False(sender.Status.StreamOpen);
+        sender.Capture([2], 110);
+        capture.ReportHardware(new Hardware(70), DateTimeOffset.FromUnixTimeMilliseconds(115));
+        sender.Resume();
+        sender.Capture([3], 120);
+        link.Stop();
+        sender.Capture([4], 130);
+        sender.EndStream();
+        Assert.False(sender.Status.Paused);
+        sender.Capture([5], 140);
+        capture.ReportHardware(new Hardware(0), DateTimeOffset.FromUnixTimeMilliseconds(145));
+        sender.Finish();
+        Assert.Equal(3, sender.Status.Pending);
+        gate.SetResult();
+        await Finish(sender);
+        Assert.Equal(3, sink.Batches.Select(b => b.StreamId).Distinct().Count());
+        Assert.All(sink.Batches, b => { Assert.True(b.FinalBatch); Assert.Equal(0, b.BatchNo); });
+        Assert.Equal(new long[] { 100, 120, 140, 145 },
+            sink.Batches.SelectMany(b => b.Samples).Select(s => s.CapturedUnixMs));
+    }
+
+    [Fact]
+    public async Task LivePreferenceChangesPreserveQueueAndDoNotRestartAfterDisable()
+    {
+        var sink = new Sink();
+        ServerDevice? saved = Device;
+        using var link = new ServerLink(saved, d => saved = d, d => Sender(sink, includeHardware: d.IncludeHardware));
+        var capture = link.PrepareGame();
+        link.SetAutomatic(capture, true);
+        var sender = capture.Target!;
+        sender.Capture([1], 1);
+        void Poll(int time) => capture.ReportHardware(new Hardware(17), DateTimeOffset.FromUnixTimeMilliseconds(time));
+        Poll(2);
+        link.SetHardware(true);
+        Assert.True(saved!.AutoUpload && saved.IncludeHardware);
+        Poll(3);
+        link.SetHardware(false);
+        Poll(4);
+        sender.Capture([2], 5);
+        Assert.Same(sender, link.Upload);
+        link.SetHardware(true);
+        link.SetAutomatic(capture, false);
+        sender.EndStream();
+        sender.Capture([3], 6);
+        Poll(7);
+        await Finish(sender);
+        Assert.False(saved!.AutoUpload);
+        Assert.True(saved.IncludeHardware);
+        Assert.Equal(new long[] { 1, 3, 5 }, Assert.Single(sink.Batches).Samples.Select(s => s.CapturedUnixMs));
+        using var restarted = new ServerLink(saved, _ => Assert.Fail("Startup must not persist changes"));
+        Assert.Null(restarted.PrepareGame().Target);
+    }
+
+    [Fact]
+    public async Task DisablingAutomaticDeliveryFinishesTheQueueBeforeAnotherBindingCanStart()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sink = new Sink { Gate = gate.Task };
+        var first = Device.WithOptions(true, true);
+        using var link = new ServerLink(first, _ => { }, d => Sender(sink, includeHardware: d.IncludeHardware));
+        var connection = link.PrepareGame();
+        var sender = connection.Target!;
+        sender.Capture([42], 100);
+        link.SetAutomatic(connection, false);
+        link.Bind(null);
+        link.SetAutomatic(connection, true);
+        Assert.NotNull(link.Device);
+        Assert.False(link.Device.AutoUpload);
+        Assert.Same(sender, link.Upload);
+        Assert.Equal(1, sender.Status.Pending);
+        gate.SetResult();
+        await Finish(sender);
+        Assert.True(Assert.Single(sink.Batches).FinalBatch);
+        link.Bind(null);
+        Assert.Null(connection.Target);
+        Assert.Null(link.Device);
     }
 
     [Fact]

@@ -28,7 +28,7 @@ internal sealed partial class OverlayWindow : Form
 
     public OverlayWindow(bool demoMode, bool showServer)
     {
-        server = new(prefs);
+        server = new(prefs.LoadDevice(), prefs.RememberDevice);
         Text = "Relay";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -82,6 +82,12 @@ internal sealed partial class OverlayWindow : Form
         finally { configuring = false; }
     }
 
+    private Task<bool> EndUploadAsync() => server.EndAsync(pending =>
+        MessageBox.Show(this, $"Осталось пакетов без подтверждения — {pending}.\n" +
+            "Продолжить и удалить их из памяти? Выберите «Нет», чтобы дождаться отправки.",
+            "Relay Server", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes);
+
     private async void Configure()
     {
         if (configuring) return;
@@ -89,7 +95,7 @@ internal sealed partial class OverlayWindow : Form
         SetLocked(false);
         using var dialog = new ConnectionDialog(key, prefs, connection?.Latest.Signal.Link ?? Link.Waiting) { Icon = Icon };
         var result = dialog.ShowDialog(this);
-        if ((result is DialogResult.OK or DialogResult.Retry) && !await server.EndAsync(this))
+        if ((result is DialogResult.OK or DialogResult.Retry) && !await EndUploadAsync())
         {
             configuring = false;
             return;
@@ -125,7 +131,7 @@ internal sealed partial class OverlayWindow : Form
             tray.Text = "Relay  ·  Телеметрия";
             hardware ??= new();
             if (playtimeStore == null && !storageWarning) LoadPlaytime();
-            connection = new(key, prefs.Port, total);
+            connection = new(key, prefs.Port, total, server.PrepareGame());
             hardware.Sampled += connection.Capture.ReportHardware;
             Tick();
         }
@@ -322,7 +328,7 @@ internal sealed partial class OverlayWindow : Form
         configuring = true;
         BeginInvoke(async () =>
         {
-            bool close = await server.EndAsync(this);
+            bool close = await EndUploadAsync();
             configuring = false;
             if (close && !IsDisposed) Close();
         });
@@ -353,10 +359,11 @@ internal sealed partial class OverlayWindow : Form
         private readonly Task listener;
         public sealed record Snapshot(Signal Signal, Playtime Time);
         public volatile Snapshot Latest;
-        public GameCapture Capture { get; } = new();
+        public GameCapture Capture { get; }
 
-        public GameConnection(string key, int port, TimeSpan total)
+        public GameConnection(string key, int port, TimeSpan total, GameCapture capture)
         {
+            Capture = capture;
             var tracker = new PlaytimeTracker(total);
             var elapsed = Stopwatch.StartNew();
             Latest = new(new(Link.Waiting), new(TimeSpan.Zero, total));

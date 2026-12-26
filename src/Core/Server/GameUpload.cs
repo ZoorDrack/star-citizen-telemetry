@@ -23,7 +23,12 @@ public sealed class GameUpload : UploadQueue
     private const int TargetBytes = RelayPacket.MaxBody - 64 * 1024;
     private readonly int budget;
 
-    public bool IncludeHardware { get; }
+    private bool includeHardware;
+    public bool IncludeHardware
+    {
+        get { lock (Sync) return includeHardware; }
+        set { lock (Sync) includeHardware = value; }
+    }
 
     public GameUpload(ServerDevice device, bool includeHardware = false)
         : this(device, null, Capacity, Task.Delay, includeHardware: includeHardware) { }
@@ -34,7 +39,33 @@ public sealed class GameUpload : UploadQueue
         : base(device, handler, capacity, delay, demo: false)
     {
         this.budget = budget;
-        IncludeHardware = includeHardware;
+        this.includeHardware = includeHardware;
+    }
+
+    // Keep draining the same FIFO when the user stops this RPC. A new
+    // connection or an explicit resume can then start a fresh RAW stream.
+    public void PauseUntilReconnect()
+    {
+        lock (Sync)
+        {
+            if (!Recording || !StreamOpen) return;
+            Paused = true;
+            CloseStream();
+        }
+    }
+
+    public void Resume()
+    {
+        lock (Sync) Paused = false;
+    }
+
+    internal void EndStream()
+    {
+        lock (Sync)
+        {
+            CloseStream();
+            Paused = false;
+        }
     }
 
     // Takes ownership of the fresh gRPC payload. No UI conversion, deduplication
@@ -43,7 +74,7 @@ public sealed class GameUpload : UploadQueue
     {
         lock (Sync)
         {
-            if (!Recording) return;
+            if (!Recording || Paused) return;
             Append(new Wire.Sample
             {
                 CapturedUnixMs = time,
@@ -56,10 +87,10 @@ public sealed class GameUpload : UploadQueue
     // open a stream or extend one after the gRPC reader closes it.
     internal void CaptureHardware(Hardware reading, long time)
     {
-        if (!IncludeHardware || time <= 0) return;
+        if (time <= 0) return;
         lock (Sync)
         {
-            if (!Recording || !StreamOpen) return;
+            if (!includeHardware || !Recording || !StreamOpen) return;
             var hw = new Wire.Hardware();
             if (reading.CpuLoad is >= 0 and <= 100) hw.CpuPercent = (float)reading.CpuLoad.Value;
             if (reading.GpuLoad is >= 0 and <= 100) hw.GpuPercent = (float)reading.GpuLoad.Value;

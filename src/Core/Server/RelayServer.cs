@@ -17,6 +17,17 @@ public sealed class ServerDevice
     public required Guid Id { get; init; }
     public required string Token { get; init; }
 
+    // Stored inside the same DPAPI envelope as the destination and key.
+    // Older bindings and freshly paired devices opt in to neither setting.
+    public bool AutoUpload { get; init; }
+    public bool IncludeHardware { get; init; }
+
+    public ServerDevice WithOptions(bool autoUpload, bool includeHardware) => new()
+    {
+        Origin = Origin, Name = Name, Id = Id, Token = Token,
+        AutoUpload = autoUpload, IncludeHardware = includeHardware
+    };
+
     public bool Valid => RelayServer.TryOrigin(Origin, out _) && Id != Guid.Empty &&
         !string.IsNullOrWhiteSpace(Name) && Token != null && Regex.IsMatch(Token, @"\Arld_[a-f0-9]{64}\z");
 }
