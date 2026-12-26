@@ -26,4 +26,6 @@ CMD ["node", "src/main.ts"]
 
 FROM caddy:2-alpine AS web
 COPY infrastructure/Caddyfile /etc/caddy/Caddyfile
+COPY infrastructure/start-web.sh /etc/caddy/start-web.sh
 COPY --from=web-build /app/dist/ /srv/
+CMD ["sh", "/etc/caddy/start-web.sh"]
