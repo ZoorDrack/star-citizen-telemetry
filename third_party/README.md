@@ -9,5 +9,6 @@ Relay is an unofficial, independent, free community application. It is neither e
 - [SkiaSharp](https://github.com/mono/SkiaSharp), MIT and native notices in `skia/`.
 - [gRPC for .NET](https://github.com/grpc/grpc-dotnet), Apache 2.0 in `grpc/`. [HIDSharp](https://software.seekye.com/hidsharp), Apache 2.0 in `hidsharp/`.
 - [Google.Protobuf](https://github.com/protocolbuffers/protobuf), BSD 3-Clause in `protobuf/`.
+- [ZstdSharp.Port 0.9.1](https://github.com/oleg-st/ZstdSharp/tree/a241a74ab821c7d28fca8a04ec8e3aa0d397bad5), MIT in `zstdsharp/LICENSE`. Used to compress synthetic telemetry batches.
 
 See [the project](https://github.com/ZoorDrack/star-citizen-telemetry) for package lock files and build instructions.

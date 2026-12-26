@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Core/Relay.Core.csproj" />
+    <Compile Include="../../src/Overlay/ServerLink.cs" Link="ServerLink.cs" />
+    <Compile Include="../../src/Overlay/ServerDialog.cs" Link="ServerDialog.cs" />
+  </ItemGroup>
+</Project>

@@ -2,7 +2,11 @@
 *.cs text eol=lf
 *.csproj text eol=lf
 *.proto text eol=lf
+*.sql text eol=lf
+*.sh text eol=lf
 *.ttf binary
 *.png binary
 *.ico binary
 third_party/** -text
+Dockerfile text eol=lf
+Caddyfile text eol=lf

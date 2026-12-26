@@ -9,7 +9,9 @@ internal sealed partial class OverlayWindow
     private const long Transparent = 0x20, NoActivate = 0x08000000;
     private const uint CtrlAltNoRepeat = 0x4003;
     private readonly Dictionary<Keys, bool> shortcuts = [];
-    private readonly AutoStart autoStart = new(Application.ExecutablePath);
+    private static readonly string RelayPath = Environment.ProcessPath ?? Application.ExecutablePath;
+    private readonly AutoStart autoStart = new(RelayPath);
+    private readonly ElevatedStart elevatedStart = new(RelayPath);
 
     [DllImport("user32.dll")]
     private static extern bool RegisterHotKey(nint handle, int id, uint modifiers, uint key);
@@ -105,23 +107,77 @@ internal sealed partial class OverlayWindow
     private ToolStripMenuItem AutoStartItem()
     {
         var item = new ToolStripMenuItem("Автозапуск с Windows") { Enabled = !configuring };
-        try { item.Checked = autoStart.Enabled; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+        item.DropDownItems.Add("Проверка…");
+        item.DropDownOpening += (_, _) =>
         {
-            item.Enabled = false;
-            item.Text += " (нет доступа)";
-            item.ToolTipText = e.Message;
-        }
-        item.Click += (_, _) =>
-        {
-            try { autoStart.Enabled = !item.Checked; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+            while (item.DropDownItems.Count > 0) item.DropDownItems[0].Dispose();
+            try
             {
-                MessageBox.Show(this, $"Не удалось изменить настройку автозапуска.\n{e.Message}", "Relay",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                bool normal = autoStart.Enabled;
+                var scheduled = elevatedStart.Read();
+                void Option(string caption, bool selected, StartupMode mode)
+                {
+                    var choice = new ToolStripMenuItem(caption) { Checked = selected };
+                    choice.Click += (_, _) => SetStartup(mode);
+                    item.DropDownItems.Add(choice);
+                }
+                Option("Выключен", !normal && scheduled == ElevatedStart.State.Missing, StartupMode.Off);
+                Option("Обычный", normal, StartupMode.Normal);
+                Option("С правами администратора…", scheduled == ElevatedStart.State.Active, StartupMode.Elevated);
+                if (scheduled == ElevatedStart.State.NeedsUpdate)
+                    item.DropDownItems.Add("Задание отключено или путь изменился").Enabled = false;
+                else if (normal && autoStart.RequiresElevation)
+                    item.DropDownItems.Add("Обычный запуск может блокироваться Windows").Enabled = false;
+                item.DropDownItems.Add(ElevatedStart.IsAdministrator
+                    ? "Сейчас Relay запущен с правами администратора"
+                    : "Сейчас Relay работает без повышения прав").Enabled = false;
+            }
+            catch (Exception e) when (StartupError(e))
+            {
+                item.DropDownItems.Add("Не удалось проверить автозапуск…", null, (_, _) =>
+                    MessageBox.Show(this, e.Message, "Relay", MessageBoxButtons.OK, MessageBoxIcon.Warning));
             }
         };
         return item;
+    }
+
+    private enum StartupMode { Off, Normal, Elevated }
+
+    private static bool StartupError(Exception e) => e is IOException or UnauthorizedAccessException or
+        SecurityException or COMException or InvalidOperationException or
+        Microsoft.CSharp.RuntimeBinder.RuntimeBinderException;
+
+    private void SetStartup(StartupMode mode)
+    {
+        try
+        {
+            if (mode == StartupMode.Elevated)
+            {
+                if (MessageBox.Show(this, "Запускать весь Relay с правами администратора при вашем входе в Windows? " +
+                    "Это может открыть доступ к температуре ЦП. Задание заменит обычный автозапуск.\n\n" +
+                    $"{RelayPath}\n\nХраните файл в защищённой папке, где его могут заменить только администраторы, " +
+                    "например в Program Files. Пароль Windows не сохраняется.",
+                    "Relay · Планировщик заданий", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                elevatedStart.Set(true);
+                if (elevatedStart.Read() != ElevatedStart.State.Active)
+                    throw new InvalidOperationException("Проверьте задание Relay в Планировщике Windows.");
+                autoStart.Enabled = false;
+            }
+            else
+            {
+                if (mode == StartupMode.Normal && autoStart.RequiresElevation)
+                    throw new InvalidOperationException("Снимите флажок «Запускать эту программу от имени администратора» " +
+                        "в свойствах Relay.exe на вкладке «Совместимость» или выберите режим с правами администратора.");
+                if (elevatedStart.Read() != ElevatedStart.State.Missing) elevatedStart.Set(false);
+                autoStart.Enabled = mode == StartupMode.Normal;
+            }
+        }
+        catch (Exception e) when (StartupError(e))
+        {
+            MessageBox.Show(this, $"Не удалось изменить настройку автозапуска.\n{e.Message}", "Relay",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void BuildMenu()
@@ -149,6 +205,7 @@ internal sealed partial class OverlayWindow
         }
 
         Item("Подключение к игре…", () => { Show(); Configure(); });
+        Item(server.MenuText, ConfigureServer);
         menu.Items.Add(ExportMenu());
         if (prefs.ProtectedKey != null)
             Item("Забыть сохранённую фразу", () => { prefs.Remember(null); prefs.Save(); });

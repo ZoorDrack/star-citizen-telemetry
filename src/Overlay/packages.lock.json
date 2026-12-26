@@ -243,12 +243,18 @@
           "System.CodeDom": "10.0.2"
         }
       },
+      "ZstdSharp.Port": {
+        "type": "Transitive",
+        "resolved": "0.9.1",
+        "contentHash": "aPp8RlT857yr/2KcUs1VxeSGnsdyJVoUwxcQWl1EWlt540GJ7C8ufR+nRwUX/4M5DQScwL3FkcJxw0cE7UKrAg=="
+      },
       "relay.core": {
         "type": "Project",
         "dependencies": {
           "Google.Protobuf": "[3.37.1, )",
           "Grpc.Net.Client": "[2.85.0, )",
-          "SkiaSharp": "[3.119.4, )"
+          "SkiaSharp": "[3.119.4, )",
+          "ZstdSharp.Port": "[0.9.1, )"
         }
       }
     },

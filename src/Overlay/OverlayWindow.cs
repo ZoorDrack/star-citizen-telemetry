@@ -8,6 +8,7 @@ namespace Relay;
 internal sealed partial class OverlayWindow : Form
 {
     private readonly Preferences prefs = Preferences.Load();
+    private readonly ServerLink server;
     private readonly Timeline history = new();
     private readonly PanelRenderer renderer = new();
     private readonly System.Windows.Forms.Timer clock = new() { Interval = 1000 };
@@ -25,8 +26,9 @@ internal sealed partial class OverlayWindow : Form
     private float scale;
     private string key = "";
 
-    public OverlayWindow(bool demoMode)
+    public OverlayWindow(bool demoMode, bool showServer)
     {
+        server = new(prefs.LoadDevice(), prefs.RememberDevice);
         Text = "Relay";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -56,19 +58,48 @@ internal sealed partial class OverlayWindow : Form
         {
             FitPanel();
             key = prefs.LoadKey();
-            if (demoMode) Start(true);
+            if (demoMode)
+            {
+                Start(true);
+                if (showServer) BeginInvoke(ConfigureServer);
+            }
             else if (Telemetry.ValidKey(key)) Start(false);
             else Configure();
         };
     }
 
-    private void Configure()
+    private void ConfigureServer()
+    {
+        if (configuring) return;
+        configuring = true;
+        try
+        {
+            Show();
+            SetLocked(false);
+            using var dialog = new ServerDialog(server, connection?.Capture) { Icon = Icon };
+            dialog.ShowDialog(this);
+        }
+        finally { configuring = false; }
+    }
+
+    private Task<bool> EndUploadAsync() => server.EndAsync(pending =>
+        MessageBox.Show(this, $"Осталось пакетов без подтверждения — {pending}.\n" +
+            "Продолжить и удалить их из памяти? Выберите «Нет», чтобы дождаться отправки.",
+            "Relay Server", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes);
+
+    private async void Configure()
     {
         if (configuring) return;
         configuring = true;
         SetLocked(false);
         using var dialog = new ConnectionDialog(key, prefs, connection?.Latest.Signal.Link ?? Link.Waiting) { Icon = Icon };
         var result = dialog.ShowDialog(this);
+        if ((result is DialogResult.OK or DialogResult.Retry) && !await EndUploadAsync())
+        {
+            configuring = false;
+            return;
+        }
         configuring = false;
         if (result == DialogResult.OK)
         {
@@ -97,9 +128,11 @@ internal sealed partial class OverlayWindow : Form
         }
         else
         {
+            tray.Text = "Relay  ·  Телеметрия";
             hardware ??= new();
             if (playtimeStore == null && !storageWarning) LoadPlaytime();
-            connection = new(key, prefs.Port, total);
+            connection = new(key, prefs.Port, total, server.PrepareGame());
+            hardware.Sampled += connection.Capture.ReportHardware;
             Tick();
         }
         clock.Start();
@@ -108,9 +141,17 @@ internal sealed partial class OverlayWindow : Form
 
     private void Tick()
     {
-        if (demo != null) demo.Tick(history, DateTimeOffset.Now);
+        if (demo != null)
+        {
+            var reading = demo.Tick(history, DateTimeOffset.Now);
+            (server.Upload as DemoUpload)?.Capture(reading);
+            var label = server.Upload == null ? "Relay  ·  Демо" : server.MenuText;
+            if (tray.Text != label) tray.Text = label;
+        }
         else if (connection != null)
         {
+            var label = server.Upload == null ? "Relay  ·  Телеметрия" : server.MenuText;
+            if (tray.Text != label) tray.Text = label;
             var snapshot = connection.Latest;
             history.Add(DateTimeOffset.Now, snapshot.Signal, hardware!.Latest, snapshot.Time);
             SaveTime(snapshot.Time.Total, flush: !snapshot.Signal.InGame);
@@ -121,6 +162,7 @@ internal sealed partial class OverlayWindow : Form
     private void StopConnection()
     {
         if (connection == null) return;
+        hardware!.Sampled -= connection.Capture.ReportHardware;
         connection.Dispose();
         SaveTime(connection.Latest.Time.Total, flush: true);
         connection = null;
@@ -272,10 +314,31 @@ internal sealed partial class OverlayWindow : Form
         if (dragged) FitPanel();
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (exporting && e.CloseReason == CloseReason.UserClosing)
+        {
+            closeAfterExport = true;
+            e.Cancel = true;
+        }
+        base.OnFormClosing(e);
+        if (e.Cancel || e.CloseReason != CloseReason.UserClosing || server.Upload == null) return;
+        e.Cancel = true;
+        if (configuring) return;
+        configuring = true;
+        BeginInvoke(async () =>
+        {
+            bool close = await EndUploadAsync();
+            configuring = false;
+            if (close && !IsDisposed) Close();
+        });
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         clock.Stop();
         StopConnection();
+        server.Dispose();
         tray.Visible = false;
         prefs.Left = Left;
         prefs.Top = Top;
@@ -296,16 +359,18 @@ internal sealed partial class OverlayWindow : Form
         private readonly Task listener;
         public sealed record Snapshot(Signal Signal, Playtime Time);
         public volatile Snapshot Latest;
+        public GameCapture Capture { get; }
 
-        public GameConnection(string key, int port, TimeSpan total)
+        public GameConnection(string key, int port, TimeSpan total, GameCapture capture)
         {
+            Capture = capture;
             var tracker = new PlaytimeTracker(total);
             var elapsed = Stopwatch.StartNew();
             Latest = new(new(Link.Waiting), new(TimeSpan.Zero, total));
             listener = Task.Run(() => Telemetry.ListenAsync(key, port, signal =>
             {
                 Latest = new(signal, tracker.Observe(signal, elapsed.Elapsed));
-            }, stop.Token));
+            }, stop.Token, Capture));
         }
 
         public void Dispose()

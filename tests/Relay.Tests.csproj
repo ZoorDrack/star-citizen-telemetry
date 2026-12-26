@@ -4,7 +4,10 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="WinForms/**/*.cs" />
+    <Compile Include="../src/Overlay/ServerLink.cs" Link="ServerLink.cs" />
     <Compile Include="../src/Overlay/AutoStart.cs" Link="AutoStart.cs" />
+    <Compile Include="../src/Overlay/ElevatedStart.cs" Link="ElevatedStart.cs" />
     <ProjectReference Include="../src/Core/Relay.Core.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />

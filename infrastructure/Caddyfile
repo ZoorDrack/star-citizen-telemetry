@@ -1,0 +1,50 @@
+{
+	auto_https disable_redirects
+	default_sni {$RELAY_HOST}
+	admin off
+}
+
+(routes) {
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'"
+	}
+
+	@api path /v1/* /health /ready /api/*
+	handle @api {
+		reverse_proxy api:3000 {
+			# The public origin is always HTTPS, even when DSM terminates TLS.
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+(internal) {
+	https://{$RELAY_HOST}:8443 {
+		tls internal
+		import routes
+	}
+}
+
+(proxy) {
+	http://:8443 {
+		@invalid not {
+			host {$RELAY_HOST}
+			header X-Forwarded-Proto https
+		}
+		handle @invalid {
+			respond "Check proxy Host and X-Forwarded-Proto" 400
+		}
+		import routes
+	}
+}
+
+import {$RELAY_TLS_MODE:internal}

@@ -1,0 +1,100 @@
+name: relay
+
+x-server: &server
+  image: ${COMPOSE_PROJECT_NAME}-api:local
+  build:
+    context: .
+    target: server
+
+services:
+  database:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: relay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Create .env first}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "relay", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-api:local
+    pull_policy: never
+    depends_on:
+      database:
+        condition: service_healthy
+    command: ["node", "src/migrate.ts"]
+    environment:
+      PGHOST: database
+      PGDATABASE: relay
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Create .env first}
+      RELAY_APP_PASSWORD: ${RELAY_APP_PASSWORD:?Create .env first}
+
+  api:
+    <<: *server
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: database
+      PGDATABASE: relay
+      PGUSER: relay_app
+      PGPASSWORD: ${RELAY_APP_PASSWORD:?Create .env first}
+      RELAY_RAW_LIMIT_BYTES: ${RELAY_RAW_LIMIT_BYTES:-0}
+      RELAY_LISTEN: 0.0.0.0
+      RELAY_PROXY: "1"
+      RELAY_ORIGIN: ${RELAY_ORIGIN:?Set the exact HTTPS origin}
+      RELAY_SETUP_KEY: ${RELAY_SETUP_KEY:?Create .env first}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Create .env first}
+      FEATURE_ORGANIZATIONS: ${FEATURE_ORGANIZATIONS:-false}
+      FEATURE_DATA_SHARING: ${FEATURE_DATA_SHARING:-false}
+      FEATURE_GROUP_ANALYTICS: ${FEATURE_GROUP_ANALYTICS:-false}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  worker:
+    image: ${COMPOSE_PROJECT_NAME}-api:local
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["node", "src/worker.ts"]
+    environment:
+      PGHOST: database
+      PGDATABASE: relay
+      PGUSER: relay_app
+      PGPASSWORD: ${RELAY_APP_PASSWORD:?Create .env first}
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      RELAY_HOST: ${RELAY_HOST:-localhost}
+      RELAY_TLS_MODE: ${RELAY_TLS_MODE:-internal}
+      RELAY_BIND: ${RELAY_BIND:-127.0.0.1}
+      RELAY_ORIGIN: ${RELAY_ORIGIN:?Set the exact HTTPS origin}
+      NO_PROXY: api,localhost,127.0.0.1
+      no_proxy: api,localhost,127.0.0.1
+    ports:
+      - "${RELAY_BIND:-127.0.0.1}:${RELAY_PORT:-8443}:8443"
+    volumes:
+      - caddy:/data
+
+volumes:
+  postgres:
+  caddy:

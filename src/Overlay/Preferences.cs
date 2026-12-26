@@ -13,6 +13,7 @@ internal sealed class Preferences
     internal static readonly int[] SrvThresholds = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
     public int Port { get; set; } = Telemetry.DefaultPort;
+    public string? ProtectedDevice { get; set; }
     public string? ProtectedKey { get; set; }
     public int Zoom { get; set; } = 100;
     public int Opacity { get; set; } = 95;
@@ -70,7 +71,51 @@ internal sealed class Preferences
         }
     }
 
-    public void Save()
+    // Bind the origin, identifier, key and both upload choices together. Plain-text
+    // edits cannot redirect a credential or enable automatic uploads.
+    private static readonly byte[] DevicePurpose = "Relay.ServerDevice.v1"u8.ToArray();
+
+    public ServerDevice? LoadDevice()
+    {
+        if (string.IsNullOrEmpty(ProtectedDevice)) return null;
+        try
+        {
+            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(ProtectedDevice), DevicePurpose,
+                DataProtectionScope.CurrentUser);
+            try
+            {
+                var device = JsonSerializer.Deserialize<ServerDevice>(bytes);
+                return device?.Valid == true ? device : null;
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        catch (Exception e) when (e is FormatException or CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void RememberDevice(ServerDevice? device)
+    {
+        ProtectedDevice = null;
+        if (device != null)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(device);
+            try
+            {
+                ProtectedDevice = Convert.ToBase64String(ProtectedData.Protect(bytes, DevicePurpose,
+                    DataProtectionScope.CurrentUser));
+            }
+            catch (CryptographicException)
+            {
+                MessageBox.Show("Не удалось защитить ключ. Привязка сохранится только до выхода.", "Relay");
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        Save(deviceChanged: true);
+    }
+
+    public void Save(bool deviceChanged = false)
     {
         try
         {
@@ -80,7 +125,10 @@ internal sealed class Preferences
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show("Не удалось сохранить изменения в " + FileName, "Relay");
+            var warning = deviceChanged
+                ? "\nПри следующем запуске могут действовать прежняя привязка и настройки автоотправки. Для блокировки отзовите доступ в Web."
+                : "";
+            MessageBox.Show("Не удалось сохранить изменения в " + FileName + warning, "Relay");
         }
     }
 }

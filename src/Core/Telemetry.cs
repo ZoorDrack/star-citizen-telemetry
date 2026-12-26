@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Sc.Game.Telemetry.V1;
@@ -69,14 +70,23 @@ public static class Telemetry
     public static bool ValidKey(string key) => key.Length is > 0 and <= 128 &&
         key.Trim() == key && key.All(c => c is >= ' ' and <= '~');
 
-    public static async Task ListenAsync(string key, int port, Action<Signal> update, CancellationToken stop)
+    // The generated response marshaller decodes first. Capture the original
+    // Protobuf bytes here, without the gRPC headers, credentials or framing.
+    private static readonly Method<TelemetryStreamRequest, byte[]> Stream = new(
+        MethodType.ServerStreaming, GameTelemetryService.Descriptor.FullName, "TelemetryStream",
+        Marshallers.Create<TelemetryStreamRequest>(r => r.ToByteArray(), data => TelemetryStreamRequest.Parser.ParseFrom(data)),
+        Marshallers.Create<byte[]>((payload, context) => context.Complete(payload), context => context.PayloadAsNewBuffer()));
+
+    public static async Task ListenAsync(string key, int port, Action<Signal> update, CancellationToken stop,
+        GameCapture? capture = null)
     {
         if (!ValidKey(key) || port is < 1024 or > 65535) throw new ArgumentException("Invalid connection settings");
         using var channel = GrpcChannel.ForAddress($"http://127.0.0.1:{port}", new GrpcChannelOptions
         {
+            MaxReceiveMessageSize = GameUpload.MaxDecoded,
             HttpHandler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }
         });
-        var client = new GameTelemetryService.GameTelemetryServiceClient(channel);
+        var client = channel.CreateCallInvoker();
         var headers = new Metadata { { "authorization", "Bearer " + key } };
         while (!stop.IsCancellationRequested)
         {
@@ -84,10 +94,15 @@ public static class Telemetry
             stalled.CancelAfter(FrameTimeout);
             try
             {
-                using var call = client.TelemetryStream(new(), headers, cancellationToken: stalled.Token);
+                using var call = client.AsyncServerStreamingCall(Stream, null,
+                    new CallOptions(headers, cancellationToken: stalled.Token), new TelemetryStreamRequest());
                 ulong? previous = null;
-                await foreach (var frame in call.ResponseStream.ReadAllAsync(stalled.Token))
+                await foreach (var payload in call.ResponseStream.ReadAllAsync(stalled.Token))
                 {
+                    capture?.Target?.Capture(payload, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    TelemetryStreamResponse frame;
+                    try { frame = TelemetryStreamResponse.Parser.ParseFrom(payload); }
+                    catch (InvalidProtocolBufferException) { continue; }
                     if (frame.Header != null && previous == frame.Header.Sequence) continue;
                     previous = frame.Header?.Sequence;
                     stalled.CancelAfter(FrameTimeout);
@@ -106,6 +121,7 @@ public static class Telemetry
             }
             catch (RpcException) { } // Game stopped, throttled or restarting.
             catch (OperationCanceledException) when (stalled.IsCancellationRequested) { }
+            finally { capture?.Target?.EndStream(); }
             if (stop.IsCancellationRequested) return;
             update(new(Link.Waiting));
             try { await Task.Delay(TimeSpan.FromSeconds(3), stop); }

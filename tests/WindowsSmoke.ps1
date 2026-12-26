@@ -1,6 +1,9 @@
 param([Parameter(Mandatory)][string]$Executable)
 $ErrorActionPreference = 'Stop'
 
+dotnet run --project "$PSScriptRoot/WinForms/Relay.DialogSmoke.csproj" -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Relay Server dialog contrast check failed' }
+
 # Relay is a tool window and does not have a taskbar button. Locate the
 # visible window by title and check ownership before testing its controls.
 Add-Type -TypeDefinition @'
@@ -12,6 +15,7 @@ public static class RelayWindow {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern IntPtr FindWindow(string className, string title);
     public static IntPtr FindRelay() => FindWindow(null, "Relay");
+    public static IntPtr FindServer() => FindWindow(null, "Relay Server");
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
     [DllImport("user32.dll")]
@@ -46,7 +50,7 @@ function Invoke-RelayHeaderClick([IntPtr] $Handle, [int] $X) {
 
 $timePath = Join-Path $env:LOCALAPPDATA 'Relay\playtime.json'
 $before = if (Test-Path $timePath) { Get-Content -Raw -LiteralPath $timePath }
-$process = Start-Process $Executable -ArgumentList '--demo' -PassThru
+$process = Start-Process $Executable -ArgumentList '--demo-server' -PassThru
 try {
     if (!$process.WaitForInputIdle(30000)) { throw 'Window failed to initialize' }
     Start-Sleep -Seconds 4
@@ -56,6 +60,17 @@ try {
     if ($owner -ne $process.Id -or ![RelayWindow]::IsWindowVisible($handle)) {
         throw 'Relay has no visible overlay'
     }
+    $dialog = [RelayWindow]::FindServer()
+    [void][RelayWindow]::GetWindowThreadProcessId($dialog, [ref]$owner)
+    if ($owner -ne $process.Id -or ![RelayWindow]::IsWindowVisible($dialog) -or [RelayWindow]::IsWindowEnabled($handle)) {
+        throw 'The demo did not open the Relay Server dialog'
+    }
+    [void][RelayWindow]::PostMessage($dialog, 0x0010, 0, 0)
+    for ($i = 0; $i -lt 50 -and ![RelayWindow]::IsWindowEnabled($handle); $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (![RelayWindow]::IsWindowEnabled($handle)) { throw 'Server dialog did not return to demo' }
+    Write-Output 'Relay Server dialog opened and closed'
     $height = Get-RelayHeight $handle
     Invoke-RelayHeaderClick $handle 135
     if (![RelayWindow]::IsWindowEnabled($handle) -or (Get-RelayHeight $handle) -ne $height) {

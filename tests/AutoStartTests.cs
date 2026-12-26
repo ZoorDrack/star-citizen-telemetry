@@ -10,8 +10,34 @@ public sealed class AutoStartTests
     {
         public WindowsFactAttribute()
         {
-            if (!OperatingSystem.IsWindows()) Skip = "Requires the Windows registry.";
+            if (!OperatingSystem.IsWindows()) Skip = "Requires Windows.";
         }
+    }
+
+    [WindowsFact]
+    [SupportedOSPlatform("windows")]
+    public void ElevatedLogonUsesInteractiveUserAndExactExecutable()
+    {
+        const string executable = @"C:\Program Files\Телеметрия\Relay.exe";
+        var startup = new ElevatedStart(executable);
+        string sid = ElevatedStart.CurrentSid();
+        dynamic scheduler = ElevatedStart.Connect();
+        object definition = startup.Definition((object)scheduler, sid);
+        dynamic task = definition;
+        Assert.True(startup.Matches(definition));
+        Assert.False(new ElevatedStart(@"D:\Other\Relay.exe").Matches(definition));
+        Assert.Equal(Path.GetDirectoryName(executable), (string)task.Actions[1].WorkingDirectory);
+        Assert.False((bool)task.Settings.DisallowStartIfOnBatteries);
+        Assert.False((bool)task.Settings.StopIfGoingOnBatteries);
+        Assert.Equal("PT0S", (string)task.Settings.ExecutionTimeLimit);
+        // TASK_VALIDATE_ONLY checks the definition without installing a logon task.
+        dynamic folder = scheduler.GetFolder(@"\");
+        folder.RegisterTaskDefinition($"Relay-Test-{Guid.NewGuid():N}", definition, 1, sid, null, 3, null);
+        task.Triggers[1].Enabled = false;
+        Assert.False(startup.Matches(definition));
+        task.Triggers[1].Enabled = true;
+        task.Triggers[1].UserId = "S-1-5-18";
+        Assert.False(startup.Matches(definition));
     }
 
     [WindowsFact]

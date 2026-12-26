@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package relay.ingest.v1;
+
+// One immutable HTTP body after decompression. IDs are lowercase UUIDv4.
+message Batch {
+  uint32 format_version = 1; // 1
+  string stream_id = 2;
+  optional int64 batch_no = 3; // zero-based, never reused within a stream
+  string desktop_version = 4;
+  bytes schema_sha256 = 5; // 32 bytes, see raw.md
+  optional string game_build = 6;
+  repeated Sample samples = 7;
+  bool final_batch = 8;
+}
+
+message Sample {
+  int64 captured_unix_ms = 1; // UTC on Desktop
+  oneof payload {
+    bytes game_frame = 2; // unchanged TelemetryStreamResponse payload
+    Hardware hardware = 3;
+    Gap gap = 4;
+  }
+}
+
+message Hardware {
+  optional float cpu_percent = 1;
+  optional float gpu_percent = 2;
+  optional float cpu_celsius = 3;
+  optional float gpu_celsius = 4;
+}
+
+message Gap {
+  enum Reason {
+    UNSPECIFIED = 0;
+    BUFFER_FULL = 1;
+    STORAGE_FULL = 2;
+    OVERSIZE = 3;
+    CAPTURE_ERROR = 4;
+  }
+  Reason reason = 1;
+  optional int64 lost_samples = 2; // absent when unknown
+  int64 end_unix_ms = 3;
+}
