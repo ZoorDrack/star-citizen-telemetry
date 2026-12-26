@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -44,58 +43,50 @@ public sealed class RelayServer : IDisposable
 
     internal RelayServer(string origin, HttpMessageHandler? handler, Func<TimeSpan, CancellationToken, Task> pause)
     {
-        if (!TryOrigin(origin, out var address)) throw new ArgumentException("Укажите HTTPS-адрес сервера в локальной сети.");
+        if (!TryOrigin(origin, out var address)) throw new ArgumentException("Укажите HTTPS-адрес сервера без пути, параметров и данных входа.");
         Origin = address!;
         this.pause = pause;
-        http = new HttpClient(handler ?? new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            ConnectCallback = ConnectLocal,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        })
+        http = new HttpClient(handler ?? CreateHandler())
         {
             BaseAddress = Origin, Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 16384
         };
     }
 
-    public static bool TryOrigin(string? input, out Uri? uri)
+    // Let .NET resolve the configured host and validate its certificate. Never
+    // follow a redirect with a pairing secret, device token or telemetry body.
+    internal static SocketsHttpHandler CreateHandler() => new()
     {
-        if (!Uri.TryCreate(input, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttps ||
-            uri.Port == 0 || uri.UserInfo != "" || uri.AbsolutePath != "/" || uri.Query != "" || uri.Fragment != "" ||
-            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
-            return false;
-        return !IPAddress.TryParse(uri.IdnHost, out var ip) || Local(ip);
-    }
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    };
 
-    internal static bool Local(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip)) return true;
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6) return ip.IsIPv6UniqueLocal || ip.IsIPv6LinkLocal;
-        var b = ip.GetAddressBytes();
-        return b[0] == 10 || b[0] == 172 && b[1] is >= 16 and <= 31 || b[0] == 192 && b[1] == 168;
-    }
+    public static bool TryOrigin(string? input, out Uri? uri) =>
+        Uri.TryCreate(input, UriKind.Absolute, out uri) && uri.Scheme == Uri.UriSchemeHttps &&
+        uri.Port != 0 && uri.UserInfo == "" && uri.AbsolutePath == "/" && uri.Query == "" && uri.Fragment == "" &&
+        uri.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6;
 
-    // Connect to the exact IP we checked. The handler still validates TLS for the original host name.
-    private static async ValueTask<Stream> ConnectLocal(SocketsHttpConnectionContext context, CancellationToken stop)
+    // Report safe categories only. Responses and exception messages may contain secrets.
+    public static string DescribeFailure(Exception error) => error switch
     {
-        var end = context.DnsEndPoint;
-        var addresses = await Dns.GetHostAddressesAsync(end.Host, stop).ConfigureAwait(false);
-        foreach (var ip in addresses.Where(Local))
+        HttpRequestException { StatusCode: { } code } => (int)code switch
         {
-            var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-            try
-            {
-                await socket.ConnectAsync(ip, end.Port, stop).ConfigureAwait(false);
-                return new NetworkStream(socket, ownsSocket: true);
-            }
-            catch (SocketException) { socket.Dispose(); }
-            catch { socket.Dispose(); throw; }
-        }
-        throw new HttpRequestException("Сервер недоступен в локальной сети.");
-    }
+            >= 300 and < 400 => $"HTTP {(int)code}. Укажите конечный HTTPS-адрес без перенаправления.",
+            401 or 403 => $"HTTP {(int)code}. Доступ запрещён. Проверьте правила обратного прокси.",
+            502 or 503 or 504 => $"HTTP {(int)code}. Проверьте контейнеры и адрес назначения прокси.",
+            _ => $"HTTP {(int)code}. Проверьте адрес Relay Server и маршрут /v1/pairings."
+        },
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } =>
+            "DNS не смог определить IP-адрес. Проверьте имя сервера.",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } =>
+            "Ошибка TLS. Проверьте сертификат и соответствие имени сервера.",
+        HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } =>
+            "Не удалось подключиться. Проверьте доступность сервера и порт.",
+        OperationCanceledException => "Сервер не ответил вовремя. Проверьте доступность HTTPS.",
+        JsonException => "Ответ не соответствует протоколу Relay. Проверьте адрес сервера.",
+        _ => "Не удалось получить ответ от Relay Server. Проверьте подключение."
+    };
 
     private sealed class Challenge
     {
@@ -120,7 +111,8 @@ public sealed class RelayServer : IDisposable
         using var response = await http.PostAsJsonAsync("v1/pairings", new { name }, stop).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
             throw new InvalidOperationException("Слишком много запросов. Повторите через минуту.");
-        if (response.StatusCode != HttpStatusCode.Created) throw new HttpRequestException();
+        if (response.StatusCode != HttpStatusCode.Created)
+            throw new HttpRequestException(null, null, response.StatusCode);
         var start = await response.Content.ReadFromJsonAsync<Challenge>(stop).ConfigureAwait(false);
         if (start == null || start.ExpiresIn is < 1 or > 600 || start.Interval is < 1 or > 60 ||
             !Regex.IsMatch(start.Code ?? "", @"\A[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}\z") ||
@@ -139,7 +131,8 @@ public sealed class RelayServer : IDisposable
             if (result.StatusCode == HttpStatusCode.Accepted) continue;
             if (result.StatusCode == HttpStatusCode.Gone)
                 throw new InvalidOperationException("Код истёк или был использован. Запросите новый.");
-            if (result.StatusCode != HttpStatusCode.OK) throw new HttpRequestException();
+            if (result.StatusCode != HttpStatusCode.OK)
+                throw new HttpRequestException(null, null, result.StatusCode);
             var grant = await result.Content.ReadFromJsonAsync<Grant>(expires.Token).ConfigureAwait(false);
             if (grant?.Scope != "telemetry:write") throw new JsonException();
             var device = new ServerDevice { Origin = Origin.GetLeftPart(UriPartial.Authority), Name = name,

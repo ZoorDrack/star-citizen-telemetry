@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows.Forms.VisualStyles;
 
 namespace Relay;
 
@@ -10,14 +11,16 @@ internal sealed class ServerDialog : Form
     private static readonly Color Panel = Color.FromArgb(31, 47, 64);
     private static readonly Color Accent = Color.FromArgb(255, 155, 83);
     private static readonly Color Quiet = Color.FromArgb(186, 207, 227);
+    private static readonly Color DisabledText = Color.FromArgb(153, 174, 195);
+    private static readonly Color DisabledPanel = Color.FromArgb(23, 36, 49);
     private readonly ServerLink server;
     private readonly bool demo;
-    private readonly TextBox address = new() { PlaceholderText = "https://relay.home.arpa" };
+    private readonly TextBox address = new() { PlaceholderText = "https://relay.example.com" };
     private readonly TextBox name = new() { Text = "Relay Desktop", MaxLength = 64 };
     private readonly TextBox code = new() { ReadOnly = true, TextAlign = HorizontalAlignment.Center };
     private readonly Button pair, transfer, discard, forget;
-    private readonly CheckBox automatic = new() { Text = "Начинать отправку при подключении к игре" };
-    private readonly CheckBox sensors = new() { Text = "Отправлять нагрузку и температуру CPU и GPU" };
+    private readonly ServerCheckBox automatic = new() { Text = "Начинать отправку при подключении к игре" };
+    private readonly ServerCheckBox sensors = new() { Text = "Отправлять нагрузку и температуру CPU и GPU" };
     private readonly LinkLabel web = new() { Text = "Устройства в Web ↗", LinkColor = Quiet, ActiveLinkColor = Accent };
     private readonly Label note, counters, status;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
@@ -42,7 +45,7 @@ internal sealed class ServerDialog : Form
         BackColor = Ink;
         ForeColor = Color.WhiteSmoke;
         Font = new("Segoe UI", 10);
-        Caption("RELAY    /    СЕРВЕР В ЛОКАЛЬНОЙ СЕТИ", 20, true);
+        Caption("RELAY    /    ПОДКЛЮЧЕНИЕ К СЕРВЕРУ", 20, true);
         Caption("HTTPS-адрес", 60, false, 24, 310);
         Caption("Имя устройства", 60, false, 354, 192);
         address.SetBounds(24, 86, 316, 32);
@@ -70,7 +73,7 @@ internal sealed class ServerDialog : Form
         forget = ActionButton("Забыть привязку", 24, 130, 178);
         forget.Click += (_, _) => Forget();
         note = Caption("", 184);
-        note.Height = 57;
+        note.Height = 64;
         Caption(demo ? "СИНТЕТИЧЕСКАЯ ТЕЛЕМЕТРИЯ" : "ИГРА    /    ИСХОДНЫЕ КАДРЫ PROTOBUF", 254, true);
         status = Caption("", 284);
         status.Height = 54;
@@ -142,7 +145,7 @@ internal sealed class ServerDialog : Form
             (auto
                 ? "Пауза действует до переподключения к игре. Чтобы полностью отключить автоотправку, снимите флажок. "
                 : "Запись продолжится при переподключении игры до остановки или выхода из Relay. ") +
-            "Лицензия SDK (§ 5) ограничивает передачу данных. Наличие локальной сети само по себе её не разрешает.\n\n" +
+            "Лицензия SDK (§ 5) ограничивает передачу и хранение данных.\n\n" +
             "Подтверждаете, что это ваш личный сервер и вам разрешено передавать и хранить эти данные?",
             "Relay Server · личный архив", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2) == DialogResult.Yes;
@@ -156,9 +159,38 @@ internal sealed class ServerDialog : Form
         return label;
     }
 
+    // WinForms ignores ForeColor when disabled. Keep real disabled controls
+    // for keyboard and accessibility, and draw their labels on the dark surface.
+    private sealed class ServerCheckBox : CheckBox
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Enabled) { base.OnPaint(e); return; }
+            var state = Checked ? CheckBoxState.CheckedDisabled : CheckBoxState.UncheckedDisabled;
+            var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, state);
+            CheckBoxRenderer.DrawCheckBox(e.Graphics, new Point(0, (Height - glyph.Height) / 2), state);
+            int left = glyph.Width + LogicalToDeviceUnits(6);
+            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(left, 0, Width - left, Height),
+                DisabledText, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
+    }
+
+    private sealed class ServerButton : Button
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Enabled) { base.OnPaint(e); return; }
+            e.Graphics.Clear(DisabledPanel);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, DisabledText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+    }
+
     private Button ActionButton(string text, int x, int y, int width, bool primary = false)
     {
-        var button = new Button { Text = text, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+        var button = new ServerButton { Text = text, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
             BackColor = primary ? Accent : Panel, ForeColor = primary ? Ink : ForeColor,
             Font = new Font(Font, FontStyle.Bold) };
         button.FlatAppearance.BorderSize = 0;
@@ -212,13 +244,18 @@ internal sealed class ServerDialog : Form
             }), cancel.Token);
             if (!IsDisposed && !cancel.IsCancellationRequested) server.Bind(device);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
-            error = cancel.IsCancellationRequested ? "Запрос отменён." : "Время ожидания истекло. Запросите новый код.";
+            error = "Запрос отменён.";
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
+        catch (OperationCanceledException ex) when (ex.InnerException is not TimeoutException && code.TextLength > 0)
         {
-            error = "Проверьте адрес, доступность сервера и доверие к сертификату. Если код уже подтверждён, отзовите привязку в Web.";
+            error = "Время действия кода истекло. Запросите новый код.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException)
+        {
+            error = RelayServer.DescribeFailure(ex);
+            if (code.TextLength > 0) error += " Если уже подтвердили код, отзовите привязку в Web.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {

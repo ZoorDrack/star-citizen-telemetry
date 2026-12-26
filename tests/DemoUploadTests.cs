@@ -36,8 +36,14 @@ public class DemoUploadTests
     [InlineData("https://user@192.168.0.50", false)]
     [InlineData("https://192.168.0.50/?token=1", false)]
     [InlineData("https://192.168.0.50/path", false)]
-    [InlineData("https://8.8.8.8", false)]
-    [InlineData("https://[::ffff:8.8.8.8]", false)]
+    [InlineData("http://relay.example.com", false)]
+    [InlineData("https://relay.example.com:0", false)]
+    [InlineData("https://relay.example.com/#devices", false)]
+    [InlineData("https://user:pass@relay.example.com", false)]
+    [InlineData("https://relay.example.com:10443/", true)]
+    [InlineData("https://8.8.8.8", true)]
+    [InlineData("https://[::ffff:8.8.8.8]", true)]
+    [InlineData("https://[2001:db8::42]:8443", true)]
     [InlineData("https://192.168.1.12:8443", true)]
     [InlineData("https://[fd00::1]", true)]
     [InlineData("https://localhost", true)]
@@ -46,7 +52,62 @@ public class DemoUploadTests
         Assert.Equal(valid, RelayServer.TryOrigin(url, out _));
 
     [Fact]
-    public async Task PairingUsesOnlyPollSecretAndRequiresWriteScope()
+    public void TransportUsesSystemDnsAndTlsWithoutRedirects()
+    {
+        using var handler = RelayServer.CreateHandler();
+        Assert.Null(handler.ConnectCallback);
+        Assert.Null(handler.SslOptions.RemoteCertificateValidationCallback);
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+        Assert.False(handler.UseProxy);
+    }
+
+    [Theory]
+    [InlineData(HttpRequestError.NameResolutionError, "DNS")]
+    [InlineData(HttpRequestError.SecureConnectionError, "TLS")]
+    [InlineData(HttpRequestError.ConnectionError, "порт")]
+    public void FailureHintsDoNotExposeExceptionDetails(HttpRequestError cause, string hint)
+    {
+        var error = new HttpRequestException(cause, Device.Token);
+        var message = RelayServer.DescribeFailure(error);
+        Assert.Contains(hint, message);
+        Assert.DoesNotContain(Device.Token, message);
+    }
+
+    [Theory]
+    [InlineData(302, false)]
+    [InlineData(403, false)]
+    [InlineData(502, true)]
+    public async Task PairingReportsUnexpectedHttpStatusWithoutResponseBody(int status, bool duringPoll)
+    {
+        int calls = 0;
+        using var server = new RelayServer("https://relay.example.com", new Handler((_, _) =>
+        {
+            if (++calls == 1 && duringPoll)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = JsonContent.Create(new { code = "ABCDE-23456", pollToken = "rlp_" + new string('b', 64),
+                        expiresIn = 300, interval = 5 })
+                });
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = new StringContent(Device.Token)
+            });
+        }), NoWait);
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            server.PairAsync(Device.Name, new Callback(_ => { }), default));
+        Assert.Equal(duringPoll ? 2 : 1, calls);
+        var message = RelayServer.DescribeFailure(failure);
+        Assert.Contains($"HTTP {status}", message);
+        Assert.DoesNotContain(Device.Token, message);
+    }
+
+    [Theory]
+    [InlineData("https://relay.home.arpa:8443")]
+    [InlineData("https://relay.example.com")]
+    [InlineData("https://203.0.113.42:10443")]
+    [InlineData("https://[2001:db8::42]")]
+    public async Task PairingUsesOnlyPollSecretAndRequiresWriteScope(string origin)
     {
         var secret = "rlp_" + new string('b', 64);
         int calls = 0;
@@ -55,7 +116,7 @@ public class DemoUploadTests
         async Task<HttpResponseMessage> Respond(HttpRequestMessage request, CancellationToken stop)
         {
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("relay.home.arpa", request.RequestUri!.Host);
+            Assert.Equal(origin, request.RequestUri!.GetLeftPart(UriPartial.Authority));
             if (++calls == 1)
             {
                 Assert.Equal("/v1/pairings", request.RequestUri.AbsolutePath);
@@ -73,13 +134,13 @@ public class DemoUploadTests
                 Device.Id, Device.Token, scope
             }) };
         }
-        using var server = new RelayServer(Device.Origin, new Handler(Respond), NoWait);
+        using var server = new RelayServer(origin, new Handler(Respond), NoWait);
         var result = await server.PairAsync(Device.Name, new Callback(codes.Add), CancellationToken.None);
         Assert.Equal(new PairCode("ABCDE-23456", 300), Assert.Single(codes));
         Assert.True(result.Valid);
         Assert.Equal(Device.Id, result.Id);
         Assert.Equal(Device.Token, result.Token);
-        Assert.Equal(Device.Origin, result.Origin);
+        Assert.Equal(origin, result.Origin);
         calls = 0;
         scope = "other";
         await Assert.ThrowsAsync<JsonException>(() => server.PairAsync(Device.Name, new Callback(codes.Add), default));

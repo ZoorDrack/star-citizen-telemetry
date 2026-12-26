@@ -1,6 +1,9 @@
 param([Parameter(Mandatory)][string]$Executable)
 $ErrorActionPreference = 'Stop'
 
+dotnet run --project "$PSScriptRoot/WinForms/Relay.DialogSmoke.csproj" -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Relay Server dialog contrast check failed' }
+
 # Relay is a tool window and does not have a taskbar button. Locate the
 # visible window by title and check ownership before testing its controls.
 Add-Type -TypeDefinition @'

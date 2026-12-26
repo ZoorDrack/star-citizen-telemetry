@@ -8,5 +8,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Relay.Tests.csproj" />
+    <Project Path="tests/WinForms/Relay.DialogSmoke.csproj" />
   </Folder>
 </Solution>

@@ -165,7 +165,7 @@ public abstract class UploadQueue : IDisposable
                     catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException)
                     {
                         cancel.ThrowIfCancellationRequested();
-                        result = new(DeliveryKind.Retry, "Нет подтверждения. Проверьте сеть и сертификат.");
+                        result = new(DeliveryKind.Retry, RelayServer.DescribeFailure(ex));
                     }
                     if (result.Kind == DeliveryKind.Acknowledged) break;
                     if (result.Kind == DeliveryKind.Rejected)

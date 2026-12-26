@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="WinForms/**/*.cs" />
     <Compile Include="../src/Overlay/ServerLink.cs" Link="ServerLink.cs" />
     <Compile Include="../src/Overlay/AutoStart.cs" Link="AutoStart.cs" />
     <ProjectReference Include="../src/Core/Relay.Core.csproj" />
