@@ -76,7 +76,7 @@ internal sealed partial class OverlayWindow : Form
         {
             Show();
             SetLocked(false);
-            using var dialog = new ServerDialog(server, demo != null) { Icon = Icon };
+            using var dialog = new ServerDialog(server, connection?.Capture) { Icon = Icon };
             dialog.ShowDialog(this);
         }
         finally { configuring = false; }
@@ -89,7 +89,7 @@ internal sealed partial class OverlayWindow : Form
         SetLocked(false);
         using var dialog = new ConnectionDialog(key, prefs, connection?.Latest.Signal.Link ?? Link.Waiting) { Icon = Icon };
         var result = dialog.ShowDialog(this);
-        if ((result is DialogResult.OK or DialogResult.Retry) && !await server.EndDemoAsync(this))
+        if ((result is DialogResult.OK or DialogResult.Retry) && !await server.EndAsync(this))
         {
             configuring = false;
             return;
@@ -137,12 +137,14 @@ internal sealed partial class OverlayWindow : Form
         if (demo != null)
         {
             var reading = demo.Tick(history, DateTimeOffset.Now);
-            server.Upload?.Capture(reading);
+            (server.Upload as DemoUpload)?.Capture(reading);
             var label = server.Upload == null ? "Relay  ·  Демо" : server.MenuText;
             if (tray.Text != label) tray.Text = label;
         }
         else if (connection != null)
         {
+            var label = server.Upload == null ? "Relay  ·  Телеметрия" : server.MenuText;
+            if (tray.Text != label) tray.Text = label;
             var snapshot = connection.Latest;
             history.Add(DateTimeOffset.Now, snapshot.Signal, hardware!.Latest, snapshot.Time);
             SaveTime(snapshot.Time.Total, flush: !snapshot.Signal.InGame);
@@ -318,7 +320,7 @@ internal sealed partial class OverlayWindow : Form
         configuring = true;
         BeginInvoke(async () =>
         {
-            bool close = await server.EndDemoAsync(this);
+            bool close = await server.EndAsync(this);
             configuring = false;
             if (close && !IsDisposed) Close();
         });
@@ -349,6 +351,7 @@ internal sealed partial class OverlayWindow : Form
         private readonly Task listener;
         public sealed record Snapshot(Signal Signal, Playtime Time);
         public volatile Snapshot Latest;
+        public GameCapture Capture { get; } = new();
 
         public GameConnection(string key, int port, TimeSpan total)
         {
@@ -358,7 +361,7 @@ internal sealed partial class OverlayWindow : Form
             listener = Task.Run(() => Telemetry.ListenAsync(key, port, signal =>
             {
                 Latest = new(signal, tracker.Observe(signal, elapsed.Elapsed));
-            }, stop.Token));
+            }, stop.Token, Capture));
         }
 
         public void Dispose()

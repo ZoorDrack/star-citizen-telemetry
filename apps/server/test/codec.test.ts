@@ -20,6 +20,8 @@ test('envelope preserves zero, large counters, gaps and a closing empty batch', 
     ],
   };
   assert.deepEqual(decodeBatch(encodeBatch(batch)), batch);
+  const emptyFrame = { ...input, samples: [{ capturedUnixMs: '1', gameFrame: Buffer.alloc(0) }] };
+  assert.deepEqual(decodeBatch(encodeBatch(emptyFrame)), emptyFrame);
   assert.equal(decodeBatch(encodeBatch({ ...input, samples: [], finalBatch: true })).samples.length, 0);
 });
 test('reject trailing data, multiple Zstd frames, bombs and invalid samples', () => {
@@ -31,6 +33,7 @@ test('reject trailing data, multiple Zstd frames, bombs and invalid samples', ()
     valid.subarray(0, -1),
     zstdCompressSync(Buffer.alloc(8388609)),
     encodeBatch({ ...bad, samples: [] }),
+    encodeBatch({ ...bad, samples: [{ capturedUnixMs: '1' }] }),
     encodeBatch({ ...bad, samples: Array(513).fill(bad.samples[0]) }),
     encodeBatch({ ...bad, samples: [{ capturedUnixMs: '253402300800000', hardware: { gpuPercent: 1 } }] }),
     encodeBatch({ ...bad, samples: [{ capturedUnixMs: '7', hardware: { gpuPercent: 101 } }] }),

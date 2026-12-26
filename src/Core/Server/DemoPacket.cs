@@ -1,67 +1,28 @@
-using System.Security.Cryptography;
 using Google.Protobuf;
 using Sc.Game.Telemetry.V1;
-using ZstdSharp;
 using Wire = Relay.Ingest.V1;
 
 namespace Relay;
 
-internal sealed class DemoPacket
+internal static class DemoPacket
 {
-    private static readonly ByteString Schema = SchemaDigest();
-    public string Stream { get; }
-    public long Number { get; }
-    public byte[] Bytes { get; }
-    public string Sha256 { get; }
-
-    private static ByteString SchemaDigest()
+    public static void Append(Wire.Batch batch, Demo.Reading reading)
     {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (var file in new[] { "api.proto", "types.proto" })
+        batch.Samples.Add(new Wire.Sample
         {
-            using var input = typeof(DemoPacket).Assembly.GetManifestResourceStream("Relay.SDK." + file)!;
-            using var data = new MemoryStream();
-            input.CopyTo(data);
-            hash.AppendData(data.GetBuffer(), 0, (int)data.Length);
-        }
-        return ByteString.CopyFrom(hash.GetHashAndReset());
-    }
-
-    public DemoPacket(string stream, long number, Demo.Reading? reading, Wire.Sample? gap, Compressor compressor)
-    {
-        Stream = stream;
-        Number = number;
-        var batch = new Wire.Batch
+            CapturedUnixMs = reading.Time,
+            GameFrame = Frame(reading).ToByteString()
+        });
+        var hw = reading.Sensors;
+        batch.Samples.Add(new Wire.Sample
         {
-            FormatVersion = 1,
-            StreamId = stream,
-            BatchNo = number,
-            DesktopVersion = "relay-windows-demo/" + typeof(Demo).Assembly.GetName().Version,
-            GameBuild = "SYNTHETIC",
-            SchemaSha256 = Schema,
-            FinalBatch = reading == null
-        };
-        if (gap != null) batch.Samples.Add(gap);
-        if (reading != null)
-        {
-            batch.Samples.Add(new Wire.Sample
+            CapturedUnixMs = reading.Time,
+            Hardware = new Wire.Hardware
             {
-                CapturedUnixMs = reading.Time,
-                GameFrame = Frame(reading).ToByteString()
-            });
-            var hw = reading.Sensors;
-            batch.Samples.Add(new Wire.Sample
-            {
-                CapturedUnixMs = reading.Time,
-                Hardware = new Wire.Hardware
-                {
-                    CpuPercent = (float)hw.CpuLoad!.Value, CpuCelsius = (float)hw.CpuTemp!.Value,
-                    GpuPercent = (float)hw.GpuLoad!.Value, GpuCelsius = (float)hw.GpuTemp!.Value
-                }
-            });
-        }
-        Bytes = compressor.Wrap(batch.ToByteArray()).ToArray();
-        Sha256 = Convert.ToHexStringLower(SHA256.HashData(Bytes));
+                CpuPercent = (float)hw.CpuLoad!.Value, CpuCelsius = (float)hw.CpuTemp!.Value,
+                GpuPercent = (float)hw.GpuLoad!.Value, GpuCelsius = (float)hw.GpuTemp!.Value
+            }
+        });
     }
 
     // Demo.Tick creates these values once per second for both the overlay and Relay Server.

@@ -30,3 +30,5 @@ export async function api<T>(path: string, method = 'GET', data?: object): Promi
 export function message(error: unknown) {
   return error instanceof TypeError ? 'Нет связи с сервером.' : (error as Error).message;
 }
+
+export const sourceLabels = { game: 'Игра', demo: 'Демо', device: 'Устройство' };

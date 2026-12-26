@@ -2,6 +2,12 @@ import { sql } from 'kysely';
 import { asOwner, type Database } from '../context.ts';
 
 export const decoderVersion = 2;
+
+// Presentation only. Client-supplied versions must never grant access to data.
+export const streamSource = sql`CASE
+  WHEN d.simulator OR s.game_build='SYNTHETIC' THEN 'demo'
+  WHEN s.desktop_version LIKE 'relay-windows/%' THEN 'game'
+  ELSE 'device' END`;
 export type StreamKey = { owner_id: string; device_id: string; stream_id: string };
 export type Observation = {
   sample_index: number;
@@ -99,7 +105,7 @@ export async function recordSessions(
 export async function history(db: Database, owner: string, page: number) {
   return asOwner(db, owner, async (tx) => {
     const result = await sql`
-      SELECT s.ref,d.name,d.simulator,g.session_no AS "session", g.started_at AS "start",
+      SELECT s.ref,d.name,d.simulator,${streamSource} AS source,g.session_no AS "session", g.started_at AS "start",
         g.last_at AS "end",g.played_ms AS "playedMs",g.end_reason AS "endReason",
         s.received_at AS "receivedAt",s.closed,s.decoder_version AS "version",
         s.rebuild_state AS "rebuildState",s.errors

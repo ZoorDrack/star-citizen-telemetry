@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import { asOwner, type Database } from '../context.ts';
-import { decoderVersion } from './sessions.ts';
+import { decoderVersion, streamSource } from './sessions.ts';
 
 export type WindowQuery = { ref?: string; seconds?: string; from?: string; to?: string; session?: string };
 export function validWindow(q: WindowQuery) {
@@ -21,6 +21,7 @@ type StreamInfo = {
   ref: string;
   name: string;
   simulator: boolean;
+  source: 'demo' | 'game' | 'device';
   startedAt: Date;
   receivedAt: Date;
   batches: string;
@@ -46,7 +47,7 @@ export async function snapshot(
     owner,
     async (tx) => {
       const refs = await sql<StreamInfo>`
-      SELECT s.ref,d.name,d.simulator,s.started_at AS "startedAt", s.received_at AS "receivedAt",
+      SELECT s.ref,d.name,d.simulator,${streamSource} AS source,s.started_at AS "startedAt", s.received_at AS "receivedAt",
         s.next_no AS batches,s.projected,s.errors,s.samples,s.raw_bytes AS bytes,s.closed,
         s.generation,s.decoder_version AS version,s.rebuild_state AS "rebuildState",
         s.rebuild_position AS "rebuildPosition",s.rebuilt_at AS "rebuiltAt"

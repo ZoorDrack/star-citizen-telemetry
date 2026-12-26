@@ -137,7 +137,11 @@ export function decodeBatch(body: Buffer): Batch {
           BigInt(s.gap.endUnixMs) >= BigInt(s.capturedUnixMs),
       );
       requireValid(s.gap.lostSamples == null || BigInt(s.gap.lostSamples) > 0n);
-    } else requireValid(s.gameFrame?.length);
+    } else {
+      // A present, zero-length Protobuf message differs from a missing oneof.
+      // Even malformed SDK payloads must reach RAW before projection.
+      requireValid(s.gameFrame instanceof Uint8Array);
+    }
   }
   return batch;
 }

@@ -1,16 +1,19 @@
 namespace Relay;
 
-// UI-thread lifetime. A queue is never moved to a different device or a new demo.
+// UI-thread lifetime. A queue is never moved to a different device or another connection.
 internal sealed class ServerLink(Preferences prefs) : IDisposable
 {
     public ServerDevice? Device { get; private set; } = prefs.LoadDevice();
-    public DemoUpload? Upload { get; private set; }
+    private GameCapture? capture;
+    public UploadQueue? Upload { get; private set; }
 
     public string MenuText => Upload?.Status switch
     {
         { Failed: true } => "Relay Server · ошибка отправки…",
-        { Pending: > 0 } state => $"Relay Server · в очереди {state.Pending}…",
-        { Recording: true } => "Relay Server · отправка демо…",
+        { Recording: true, SkippedTicks: > 0 } => "Relay Server · есть пропуски…",
+        { Pending: > 1 } state => $"Relay Server · в очереди {state.Pending}…",
+        { Recording: true } => Upload is GameUpload ? "Relay Server · запись игры…" : "Relay Server · отправка демо…",
+        { Pending: > 0 } => "Relay Server · завершение…",
         _ => "Relay Server…"
     };
 
@@ -22,27 +25,34 @@ internal sealed class ServerLink(Preferences prefs) : IDisposable
         prefs.RememberDevice(device);
     }
 
-    public void Start()
+    public void Start(GameCapture? source)
     {
         if (Device == null || Upload?.Status is { Recording: true } or { Pending: > 0 }) return;
         Discard();
-        Upload = new DemoUpload(Device);
+        if (source == null) Upload = new DemoUpload(Device);
+        else
+        {
+            capture = source;
+            Upload = capture.Target = new GameUpload(Device);
+        }
     }
 
     public void Discard()
     {
+        if (capture != null) capture.Target = null;
+        capture = null;
         Upload?.Dispose();
         Upload = null;
     }
 
-    public async Task<bool> EndDemoAsync(IWin32Window owner)
+    public async Task<bool> EndAsync(IWin32Window owner)
     {
         if (Upload == null) return true;
         Upload.Finish();
         await Task.WhenAny(Upload.Completion, Task.Delay(TimeSpan.FromSeconds(3)));
         if (Upload?.Status is { Pending: > 0 } status &&
             MessageBox.Show(owner, $"Осталось пакетов без подтверждения — {status.Pending}.\n" +
-                "Продолжить и удалить их из памяти? Выберите «Нет», чтобы остаться в демо.",
+                "Продолжить и удалить их из памяти? Выберите «Нет», чтобы дождаться отправки.",
                 "Relay Server", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
         Discard();

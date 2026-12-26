@@ -23,10 +23,10 @@ internal sealed class ServerDialog : Form
     private Uri? webOrigin;
     private DateTimeOffset deadline;
 
-    public ServerDialog(ServerLink server, bool demo)
+    public ServerDialog(ServerLink server, GameCapture? source)
     {
         this.server = server;
-        this.demo = demo;
+        demo = source == null;
         SuspendLayout();
         Text = "Relay Server";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -68,16 +68,15 @@ internal sealed class ServerDialog : Form
         forget.Click += (_, _) => Forget();
         note = Caption("", 184);
         note.Height = 57;
-        Caption("СИНТЕТИЧЕСКАЯ ТЕЛЕМЕТРИЯ", 254, true);
+        Caption(demo ? "СИНТЕТИЧЕСКАЯ ТЕЛЕМЕТРИЯ" : "ИГРА    /    ИСХОДНЫЕ КАДРЫ PROTOBUF", 254, true);
         status = Caption("", 284);
         status.Height = 54;
         counters = Caption("", 341);
         transfer = ActionButton("Начать отправку", 24, 390, 213, true);
         transfer.Click += (_, _) =>
         {
-            if (!demo) return;
             if (server.Upload?.Status.Recording == true) server.Upload.Finish();
-            else server.Start();
+            else if (demo || ConfirmGameUpload()) server.Start(source);
             UpdateStatus();
         };
         discard = ActionButton("Очистить очередь", 247, 390, 180);
@@ -98,6 +97,16 @@ internal sealed class ServerDialog : Form
         ResumeLayout(true);
         timer.Start();
     }
+
+    private bool ConfirmGameUpload() =>
+        MessageBox.Show(this, $"Отправлять все новые кадры игры на ваш личный сервер?\n{server.Device!.Origin}\n\n" +
+            "Полные кадры могут содержать идентификаторы, локации и события. Они сохраняются без фильтрации " +
+            "для личного анализа до удаления на сервере. Игровая фраза и показания датчиков ПК не отправляются.\n\n" +
+            "Запись продолжится при переподключении игры до остановки или выхода из Relay. " +
+            "Лицензия SDK (§ 5) ограничивает передачу данных. Наличие локальной сети само по себе её не разрешает.\n\n" +
+            "Подтверждаете, что это ваш личный сервер и вам разрешено передавать и хранить эти данные?",
+            "Relay Server · личный архив", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
     private Label Caption(string text, int y, bool heading = false, int x = 24, int width = 522)
     {
@@ -221,14 +230,16 @@ internal sealed class ServerDialog : Form
             (_, true, _) => "Завершение…",
             _ => "Начать отправку"
         };
-        transfer.Enabled = demo && server.Device != null && (recording || !pending);
+        transfer.Enabled = server.Device != null && (recording || !pending);
         discard.Enabled = !recording && pending;
         forget.Enabled = !recording && !pending;
-        status.Text = !demo ? "Отправка доступна только в режиме «Демо без игры». Данные игры и датчиков ПК остаются на компьютере." :
-            s?.Message ?? "Каждую секунду отправляются новые демо-кадры и тестовые показания датчиков. История до запуска останется на ПК.";
+        status.Text = s?.Message ?? (demo
+            ? "Каждую секунду отправляются новые демо-кадры и тестовые показания датчиков. История до запуска останется на ПК."
+            : "Запись всех новых кадров игры для личного архива. Включайте только для своего сервера, если передача разрешена (§ 5 SDK).");
         counters.Text = s is { } value ?
-            $"В очереди {value.Pending}   ·   Подтверждено {value.Confirmed}   ·   Пропущено замеров {value.SkippedTicks}" :
-            $"Буфер на {DemoUpload.Capacity} замеров · передача выключена";
+            $"В очереди {value.Pending}   ·   Подтверждено {value.Confirmed}   ·   Пропущено {(demo ? "замеров" : "кадров")} {value.SkippedTicks}" :
+            demo ? $"Буфер на {DemoUpload.Capacity} замеров · передача выключена" :
+            $"До {UploadQueue.Capacity} пакетов / {GameUpload.BufferMiB} МиБ в памяти · передача выключена";
     }
 
     protected override void Dispose(bool disposing)

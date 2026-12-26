@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, History, LineChart, RefreshCw } from 'lucide-react';
-import { api, message } from './api';
+import { api, message, sourceLabels } from './api';
 
 type Session = {
   ref: string;
   name: string;
+  source: keyof typeof sourceLabels;
   session: string;
   start: string;
   end: string;
@@ -108,7 +109,7 @@ export default function HistoryPage() {
                   <span>
                     <strong>{s.name}</strong>
                     <small>
-                      Сеанс №{s.session} · {s.ref.slice(0, 8)}
+                      {sourceLabels[s.source]} · №{s.session} · {s.ref.slice(0, 8)}
                     </small>
                   </span>
                   <span className="session-total">{duration(s.playedMs)}</span>

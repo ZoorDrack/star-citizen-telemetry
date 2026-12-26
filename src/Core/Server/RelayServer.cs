@@ -138,7 +138,7 @@ public sealed class RelayServer : IDisposable
         }
     }
 
-    internal async Task<Delivery> SendAsync(string token, DemoPacket packet, CancellationToken stop)
+    internal async Task<Delivery> SendAsync(string token, RelayPacket packet, CancellationToken stop)
     {
         var no = packet.Number.ToString(CultureInfo.InvariantCulture);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"v1/streams/{packet.Stream}/batches/{no}");

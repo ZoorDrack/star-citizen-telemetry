@@ -62,6 +62,7 @@ export async function checkPipeline(
   assert.equal(points.length, 2);
   assert.ok(points[0].cpu > 0 && points[0].gpu > 0 && points[0].fps > 0 && points[0].ping > 0);
   assert.equal(streams[0].projected, '2');
+  assert.equal(streams[0].source, 'demo');
   assert.equal(streams[0].bytes, String(body.length + last.length));
   const raw = (await get('archives/' + before.ref)).rawPayload;
   assert.equal(raw.subarray(0, 8).toString(), 'RELAYRAW');
@@ -226,4 +227,30 @@ export async function checkPipeline(
   assert.equal(second.points.at(-1).fps, 6);
   assert.equal(second.streams[0].rebuildState, 'done');
   assert.equal((await sql`SELECT 1 FROM relay.game_session`.execute(db)).rows.length, 0);
+  // A desktop stream carries original, noncanonical messages, including
+  // duplicate sequences and fields unknown to our SDK. Keep both in RAW.
+  const frame = Buffer.concat([Buffer.from([0xf8, 0x07, 0x81, 0]), sample(500, 7, 3).gameFrame]);
+  const game = {
+    ...decodeBatch(body),
+    streamId: randomUUID(),
+    desktopVersion: 'relay-windows/1.0',
+    gameBuild: undefined,
+    finalBatch: true,
+    samples: [500, 550].map((at) => ({ capturedUnixMs: String(at), gameFrame: frame })),
+  };
+  const compressed = encodeBatch(game);
+  const captured = await persist(db, source, decodeBatch(compressed), compressed, 0n);
+  assert.ok(await processOne(db));
+  const live = await dashboard(captured.ref);
+  assert.equal(live.streams[0].source, 'game');
+  assert.equal(live.streams[0].samples, '2');
+  assert.equal(live.points[0].fps, 7);
+  const recorded = (await get('sessions'))
+    .json()
+    .sessions.find((s: { ref: string }) => s.ref === captured.ref);
+  assert.equal(recorded.source, 'game');
+  const bytes = (await get('archives/' + captured.ref)).rawPayload.subarray(54, -32);
+  assert.deepEqual(bytes, compressed);
+  assert.deepEqual(decodeBatch(bytes).samples, game.samples);
+  assert.equal(await archiveInfo(db, other, captured.ref), undefined);
 }

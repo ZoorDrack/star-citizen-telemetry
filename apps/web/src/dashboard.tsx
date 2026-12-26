@@ -19,12 +19,13 @@ import { LineChart } from 'echarts/charts';
 import { GridComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { IntervalForm, selection, type Span } from './interval';
-import { api, message } from './api';
+import { api, message, sourceLabels } from './api';
 
 charts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 type Stream = {
   ref: string;
   name: string;
+  source: keyof typeof sourceLabels;
   simulator: boolean;
   startedAt: string;
   receivedAt: string;
@@ -364,12 +365,14 @@ export default function Dashboard() {
       )}
     </button>
   );
-  const cards = [
+  const cards: { key: Metric; label: string; icon: typeof Cpu; extra: string }[] = [
     { key: 'fps', label: 'Клиент', icon: Monitor, extra: sample('frame') + ' мс / кадр' },
     { key: 'srv', label: 'Сервер', icon: Server, extra: 'Частота сервера' },
     { key: 'ping', label: 'Задержка', icon: Wifi, extra: 'Потери ' + sample('loss') + ' %' },
-    { key: 'gpu', label: 'Загрузка GPU', icon: Cpu, extra: 'CPU ' + sample('cpu') + ' %' },
-  ] as const;
+    stream?.source === 'game'
+      ? { key: 'gpu_frame', label: 'Время GPU', icon: Cpu, extra: 'На кадр' }
+      : { key: 'gpu', label: 'Загрузка GPU', icon: Cpu, extra: 'CPU ' + sample('cpu') + ' %' },
+  ];
   return (
     <main className="dashboard">
       <div className="dash-head">
@@ -403,8 +406,8 @@ export default function Dashboard() {
           <h2>{ref ? 'Поток недоступен' : 'Первый поток телеметрии'}</h2>
           {ref && <a href="#dashboard">Вернуться к обзору</a>}
           <p>
-            Запустите симулятор на 15 минут. Он создаст тестовые кадры, запишет их в RAW и обновит графики без
-            подключения к игре.
+            Включите отправку в меню «Relay Server» на игровом ПК. Для проверки без игры можно запустить
+            симулятор на 15 минут.
           </p>
           {control}
           <a href="#devices">Управление устройствами</a>
@@ -418,8 +421,7 @@ export default function Dashboard() {
                 <option value="">Следить за последним потоком</option>
                 {view.streams.map((s) => (
                   <option value={s.ref} key={s.ref}>
-                    {s.name} · {date(s.startedAt)}
-                    {s.simulator ? ' · Демо' : ''}
+                    {s.name} · {date(s.startedAt)} · {sourceLabels[s.source]}
                   </option>
                 ))}
               </select>
@@ -488,8 +490,12 @@ export default function Dashboard() {
           <div className="graphs">
             <Chart view={view} fields={['fps', 'srv']} title="Частота кадров · FPS" />
             <Chart view={view} fields={['ping']} title="Задержка · мс" />
-            <Chart view={view} fields={['cpu', 'gpu']} title="Загрузка · %" percent />
-            <Chart view={view} fields={['cpu_temp', 'gpu_temp']} title="Температура · °C" />
+            {stream.source !== 'game' && (
+              <>
+                <Chart view={view} fields={['cpu', 'gpu']} title="Загрузка · %" percent />
+                <Chart view={view} fields={['cpu_temp', 'gpu_temp']} title="Температура · °C" />
+              </>
+            )}
             <Chart view={view} fields={['frame', 'gpu_frame']} title="Время кадра · мс" />
             <Chart view={view} fields={['loss']} title="Потери пакетов · %" />
           </div>
@@ -516,7 +522,7 @@ export default function Dashboard() {
           <p className="footnote">
             Среднее за {view.bucket < 1000 ? view.bucket + ' мс' : view.bucket / 1000 + ' с'} ·{' '}
             {last ? 'Последняя точка ' + clock(last.time) : 'Нет точек'} ·{' '}
-            {stream.simulator ? 'Синтетические данные' : 'Тестовый источник'}
+            {stream.source === 'game' ? 'Кадры игры · Relay Desktop' : sourceLabels[stream.source]}
           </p>
         </>
       )}
