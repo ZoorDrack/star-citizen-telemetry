@@ -9,3 +9,8 @@ TestResults/
 
 node_modules/
 .env
+.env.*
+!.env.example
+dist/
+relay-root.crt
+*.dump

@@ -1,0 +1,14 @@
+**
+!apps/
+!apps/server/
+!apps/web/
+!apps/*/package.json
+!apps/*/pnpm-lock.yaml
+!apps/*/tsconfig.json
+!apps/*/src/
+!apps/*/src/**
+!apps/server/migrations/
+!apps/server/migrations/**
+!apps/web/index.html
+!infrastructure/
+!infrastructure/Caddyfile
