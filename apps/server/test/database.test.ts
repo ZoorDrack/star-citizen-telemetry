@@ -13,7 +13,7 @@ test('synthetic report respects live SQL permissions on every request', {
   await db.connect();
   t.after(async () => { await db.query('ROLLBACK'); await db.end(); });
   await db.query('BEGIN');
-  for (const name of ['001_capture', '002_platform', '003_auth', '004_telemetry']) {
+  for (const name of ['001_capture', '002_platform', '003_auth', '004_telemetry', '005_history']) {
     await db.query(await readFile(new URL('../migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
   await db.query(`

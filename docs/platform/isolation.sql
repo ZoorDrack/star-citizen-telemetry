@@ -28,7 +28,7 @@ BEGIN
         INSERT INTO batch (owner_id, device_id, stream_id, batch_no, body, sample_count, final_batch)
             VALUES (who, device, stream_key, 0, uuid_send(who), 1, true);
         INSERT INTO performance (owner_id, device_id, stream_id, batch_no,
-                                 sample_index, decoder_version, captured_at, frame_sequence)
+                                 sample_index, generation, captured_at, frame_sequence)
             VALUES (who, device, stream_key, 0, 0, 1, now(), 18446744073709551615);
         IF (SELECT count(*) FROM batch) <> 1 OR (SELECT count(*) FROM performance) <> 1
             OR (SELECT body_sha256 FROM batch) <> sha256(uuid_send(who)) THEN

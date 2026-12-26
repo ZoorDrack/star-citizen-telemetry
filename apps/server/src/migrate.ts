@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { Client } from 'pg';
+import { decoderVersion } from './telemetry/sessions.ts';
 
 // Used only by the short-lived migration container on a dedicated database.
 const password = process.env.RELAY_APP_PASSWORD;
@@ -43,6 +44,26 @@ try {
     await db.query('INSERT INTO relay_migrations(name, checksum) VALUES ($1,$2)', [file, checksum]);
     console.log('Applied', file);
   }
+  // A decoder release can add computed metrics even when there is no DDL. Schedule
+  // older streams under the same per-owner RLS policies as HTTP requests. Never
+  // reset a running job or retry a permanent failure on every Compose restart.
+  const owners = await db.query('SELECT id FROM public.auth_user');
+  for (const { id } of owners.rows) {
+    await db.query("SELECT set_config('relay.owner_id',$1,true)", [id]);
+    await db.query(
+      `
+      WITH outdated AS (
+        UPDATE relay.stream SET rebuild_state='queued',rebuild_position=0,rebuild_version=$1
+        WHERE owner_id=$2 AND next_no>0 AND decoder_version<$1
+          AND rebuild_state NOT IN ('queued','running')
+          AND (rebuild_version IS NULL OR rebuild_version<$1)
+        RETURNING owner_id,device_id,stream_id
+      )
+      INSERT INTO relay.rebuild_queue(owner_id,device_id,stream_id) SELECT * FROM outdated
+    `,
+      [decoderVersion, id],
+    );
+  }
   await db.query(`
     GRANT USAGE ON SCHEMA relay TO relay_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON auth_session, auth_verification TO relay_app;
@@ -51,10 +72,13 @@ try {
     GRANT SELECT, INSERT, UPDATE, DELETE ON relay.pairing TO relay_app;
     GRANT SELECT, INSERT, UPDATE(name, token_hash, paired_at, revoked_at) ON relay.device TO relay_app;
     GRANT UPDATE(raw_bytes) ON relay.account TO relay_app;
-    GRANT SELECT, INSERT, UPDATE(next_no, closed, received_at, raw_bytes, samples, projected, errors)
+    GRANT SELECT, INSERT, UPDATE(next_no, closed, received_at, raw_bytes, samples, projected, errors,
+      generation, decoder_version, rebuild_state, rebuild_position, rebuild_version, rebuilt_at)
       ON relay.stream TO relay_app;
     GRANT SELECT, INSERT, UPDATE(status) ON relay.batch TO relay_app;
-    GRANT SELECT, INSERT ON relay.performance TO relay_app;
+    GRANT SELECT, INSERT, DELETE ON relay.performance TO relay_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON relay.game_session TO relay_app;
+    GRANT SELECT, INSERT, UPDATE(queued_at), DELETE ON relay.rebuild_queue TO relay_app;
     GRANT SELECT, INSERT, DELETE, UPDATE(job_id) ON relay.projection_job TO relay_app;
     GRANT EXECUTE ON FUNCTION relay.demo_report(bytea, uuid, uuid) TO relay_app;
     COMMIT;

@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowRight,
+  History,
   LayoutDashboard,
   Check,
   ChevronRight,
@@ -404,11 +405,14 @@ function Devices({ user }: { user: User }) {
   );
 }
 
+const HistoryPage = lazy(() => import('./history'));
 const Dashboard = lazy(() => import('./dashboard'));
 function App() {
-  const [showDevices, setShowDevices] = useState(location.hash === '#devices');
+  const [route, setRoute] = useState(location.hash);
+  const showDevices = route === '#devices';
+  const showHistory = route === '#sessions';
   useEffect(() => {
-    const changed = () => setShowDevices(location.hash === '#devices');
+    const changed = () => setRoute(location.hash);
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
@@ -436,9 +440,12 @@ function App() {
         <Mark />
         {user && (
           <nav>
-            <a href="#dashboard" aria-current={!showDevices ? 'page' : undefined}>
+            <a href="#dashboard" aria-current={!showDevices && !showHistory ? 'page' : undefined}>
               <LayoutDashboard size={17} />
               Обзор
+            </a>
+            <a href="#sessions" aria-current={showHistory ? 'page' : undefined}>
+              <History size={17} /> Сеансы
             </a>
             <a href="#devices" aria-current={showDevices ? 'page' : undefined}>
               <Monitor size={17} />
@@ -480,7 +487,7 @@ function App() {
               </main>
             }
           >
-            <Dashboard />
+            {showHistory ? <HistoryPage /> : <Dashboard key={route} />}
           </Suspense>
         )
       ) : (

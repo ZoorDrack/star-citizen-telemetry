@@ -41,11 +41,13 @@ test(
       await root.query('DROP ROLE IF EXISTS relay_app, relay_migrator');
       await root.end();
     });
-    for (let i = 0; i < 2; i++) {
+    const migrate = () => {
       execFileSync(process.execPath, ['src/migrate.ts'], {
         env: { ...process.env, PGDATABASE: database, RELAY_APP_PASSWORD: appPassword },
       });
-    }
+    };
+    migrate();
+    migrate();
     registerIdentity(api, pool, { origin, secret: key(), setupKey });
     const email = 'owner@example.com',
       password = key();
@@ -104,7 +106,7 @@ test(
       (await api.inject({ url: '/v1/devices', headers: { authorization: 'Bearer ' + token } })).statusCode,
       401,
     );
-    await checkPipeline(api, pool, admin, cookie, token);
+    await checkPipeline(api, pool, admin, cookie, token, migrate);
     const list = await get('devices', cookie);
     assert.equal(list.json().devices[0].status, 'active');
     assert.ok(!list.body.includes(token));

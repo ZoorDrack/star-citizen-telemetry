@@ -22,6 +22,7 @@ export function syntheticBatch(
     const debug = {
       fps,
       frameTimeMs: round(1000 / fps),
+      gpuMs: round((1000 / fps) * (0.8 + 0.1 * wave(t * 0.38))),
       server: { fps: round(13 + 2 * wave(t * 0.41) + wave(t * 1.2) - 4 * busy) },
       network: {
         pingMs: round(36 + 4 * wave(t * 0.29) + 6 * wave(t * 2.2) + 46 * busy),

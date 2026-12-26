@@ -7,6 +7,10 @@ export async function api<T>(path: string, method = 'GET', data?: object): Promi
   if (!response.ok) {
     const { code } = await response.json().catch(() => ({}));
     if (response.status === 401 && path !== 'login') location.reload();
+    if (path.endsWith('/rebuild')) {
+      if (response.status === 409) throw new Error('Пересчёт этого потока уже запущен.');
+      if (response.status === 404) throw new Error('Поток недоступен.');
+    }
     const messages: Record<number, string> = {
       400: 'Проверьте введённые данные.',
       401: 'Проверьте адрес почты и пароль.',

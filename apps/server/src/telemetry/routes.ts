@@ -4,7 +4,9 @@ import { limit, type Database } from '../context.ts';
 import { decodeBatch, maxBody, mediaType } from './codec.ts';
 import { IngestError, resolveDevice, persist, archive, archiveInfo, type Source } from './store.ts';
 import { Simulator } from './synthetic.ts';
-import { snapshot, type WindowQuery } from './dashboard.ts';
+import { history } from './sessions.ts';
+import { requestRebuild } from './project.ts';
+import { snapshot, validWindow, type WindowQuery } from './dashboard.ts';
 
 type Identify = (req: FastifyRequest) => Promise<{ id: string } | undefined>;
 const uuid = {
@@ -13,7 +15,14 @@ const uuid = {
 };
 const querystring = {
   type: 'object',
-  properties: { ref: uuid, seconds: { type: 'string', enum: ['60', '300', '900', '3600'] } },
+  additionalProperties: false,
+  properties: {
+    ref: uuid,
+    session: { type: 'string', pattern: '^[1-9][0-9]{0,18}$' },
+    from: { type: 'string', pattern: '^[0-9]{1,15}$' },
+    to: { type: 'string', pattern: '^[0-9]{1,15}$' },
+    seconds: { type: 'string', enum: ['60', '300', '900', '3600'] },
+  },
 };
 
 export function telemetry(api: FastifyInstance, db: Database, identify: Identify, origin: string) {
@@ -71,6 +80,36 @@ export function telemetry(api: FastifyInstance, db: Database, identify: Identify
     });
   }
 
+  api.get<{ Querystring: { page?: string } }>(
+    '/v1/sessions',
+    {
+      schema: {
+        querystring: { type: 'object', properties: { page: { type: 'string', pattern: '^[0-9]{1,7}$' } } },
+      },
+      config: limit(90),
+    },
+    async (req, reply) => {
+      const user = await identify(req);
+      if (!user) return reply.code(401).send();
+      return history(db, user.id, Number(req.query.page ?? 0));
+    },
+  );
+  api.post<{ Params: { ref: string } }>(
+    '/v1/streams/:ref/rebuild',
+    {
+      schema: { params: { type: 'object', properties: { ref: uuid } } },
+      config: limit(12),
+    },
+    async (req, reply) => {
+      const user = await identify(req);
+      if (!user) return reply.code(401).send();
+      const state = await requestRebuild(db, user.id, req.params.ref);
+      if (state === 'missing') return reply.code(404).send({ code: 'not_found' });
+      if (state === 'busy') return reply.code(409).send({ code: 'already_queued' });
+      return reply.code(202).send({ state });
+    },
+  );
+
   function read(owner: string, query: WindowQuery, previous?: string) {
     return snapshot(db, owner, query, simulator.runs.get(owner)?.ref ?? null, previous);
   }
@@ -80,6 +119,7 @@ export function telemetry(api: FastifyInstance, db: Database, identify: Identify
     async (req, reply) => {
       const user = await identify(req);
       if (!user) return reply.code(401).send();
+      if (!validWindow(req.query)) return reply.code(400).send({ code: 'invalid_window' });
       return (await read(user.id, req.query))!.data;
     },
   );
@@ -87,6 +127,9 @@ export function telemetry(api: FastifyInstance, db: Database, identify: Identify
     '/v1/dashboard/live',
     {
       websocket: true,
+      preHandler: async (req, reply) => {
+        if (!validWindow(req.query)) return reply.code(400).send({ code: 'invalid_window' });
+      },
       schema: { querystring },
       config: limit(60),
       preValidation: async (req, reply) => {

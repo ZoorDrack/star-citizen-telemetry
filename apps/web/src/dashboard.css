@@ -366,3 +366,198 @@ nav a:hover {
     flex-direction: column;
   }
 }
+
+.ink-frame {
+  --ink: #66d8ff;
+}
+.ink-gpu_frame {
+  --ink: #aba0ff;
+}
+.ink-loss {
+  --ink: #ff989c;
+}
+.range button {
+  white-space: nowrap;
+  gap: 5px;
+}
+.range button svg {
+  width: 15px;
+  height: 15px;
+}
+.custom-range,
+.scope,
+.rebuild,
+.pager,
+.open-session {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.custom-range {
+  padding: 18px 20px;
+  align-items: end;
+}
+.custom-range label {
+  min-width: 0;
+  flex: 1 1 265px;
+  margin: 0;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.custom-range input {
+  font-size: 14px;
+  height: 43px;
+  min-width: 0;
+}
+.scope {
+  margin: 8px 0;
+  color: var(--quiet);
+  font-size: 13px;
+  gap: 6px;
+}
+.scope span {
+  margin-right: auto;
+}
+.scope button {
+  padding: 6px 9px;
+  font-size: 13px;
+  color: var(--cyan);
+}
+.rebuild {
+  margin-top: 12px;
+  padding: 15px 20px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.rebuild button,
+.pager button {
+  background: #172b3d;
+  color: var(--cyan);
+}
+.rebuild button:hover,
+.pager button:hover {
+  background: #284056;
+}
+.rebuild small {
+  margin: 3px 0 0;
+}
+.rebuild p,
+.custom-range p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.session-list {
+  overflow: hidden;
+}
+.session-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1.3fr 0.7fr 1fr 94px;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 24px;
+}
+.session-labels {
+  padding-block: 14px;
+  background: #102031;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.entry {
+  color: inherit;
+  font-size: 14px;
+  text-decoration: none;
+  border-top: 1px solid var(--line);
+}
+.entry:hover,
+.entry:focus-visible {
+  background: #14273a;
+}
+.entry strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.entry small {
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.session-total {
+  font-size: 16px;
+  letter-spacing: 0.03em;
+}
+.open-session {
+  color: var(--cyan);
+  gap: 7px;
+}
+.pager {
+  justify-content: center;
+  margin-top: 18px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.pager button {
+  padding: 7px;
+}
+@media (max-width: 960px) {
+  .session-grid {
+    grid-template-columns: 1fr 1fr 0.65fr 1fr;
+    gap: 12px;
+    padding: 16px;
+  }
+  .session-grid > :last-child {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .session-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .session-labels {
+    display: none;
+  }
+  .entry:first-of-type {
+    border-top: none;
+  }
+  .entry small {
+    font-size: 11px;
+  }
+  .dashboard .dash-head > button {
+    font-size: 12px;
+  }
+  .custom-range {
+    padding: 14px;
+  }
+  .custom-range button {
+    width: 100%;
+  }
+  .range button {
+    font-size: 11px;
+  }
+  .range button svg {
+    display: none;
+  }
+  .rebuild {
+    padding: 14px 12px;
+  }
+  .rebuild button {
+    width: 100%;
+  }
+}
+@media (max-width: 440px) {
+  nav {
+    gap: 12px;
+  }
+  nav a {
+    font-size: 12px;
+    gap: 5px;
+  }
+  nav a svg {
+    width: 14px;
+  }
+  .dashboard h1 {
+    font-size: 21px;
+  }
+  .scope span {
+    font-size: 11px;
+  }
+}

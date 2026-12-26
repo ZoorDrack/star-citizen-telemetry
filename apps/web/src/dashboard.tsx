@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownToLine,
+  RefreshCw,
+  CalendarDays,
   ChartNoAxesCombined,
   ChevronDown,
   Cpu,
@@ -16,6 +18,7 @@ import * as charts from 'echarts/core';
 import { LineChart } from 'echarts/charts';
 import { GridComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
+import { IntervalForm, selection, type Span } from './interval';
 import { api, message } from './api';
 
 charts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
@@ -31,12 +34,17 @@ type Stream = {
   errors: string;
   samples: string;
   bytes: string;
+  version: number;
+  rebuildState: string;
+  rebuildPosition: string;
+  rebuiltAt: string | null;
 };
 const metrics = {
   fps: ['Клиент', '#63e2fc', 'FPS'],
   srv: ['Сервер', '#aba0ff', 'FPS'],
   ping: ['Пинг', '#ffc27a', 'мс'],
-  frame: ['Время кадра', '#66d8ff', 'мс'],
+  gpu_frame: ['GPU', '#aba0ff', 'мс'],
+  frame: ['Кадр', '#66d8ff', 'мс'],
   cpu: ['CPU', '#76e6b8', '%'],
   gpu: ['GPU', '#78a8ff', '%'],
   cpu_temp: ['CPU', '#76e6b8', '°C'],
@@ -53,6 +61,10 @@ type View = {
   serverTime: number;
   seconds: number;
   bucket: number;
+  from: number | null;
+  to: number | null;
+  extent: { start: string | null; end: string | null } | null;
+  decoderVersion: number;
 };
 const ranges: [number, string][] = [
   [60, '1 мин'],
@@ -71,7 +83,7 @@ const date = (value: string) =>
     minute: '2-digit',
     second: '2-digit',
   });
-function useLive(ref: string, seconds: number) {
+function useLive(ref: string, seconds: number, span?: Span) {
   const [view, setView] = useState<View>();
   const [online, setOnline] = useState(false);
   const [age, setAge] = useState(0);
@@ -80,7 +92,10 @@ function useLive(ref: string, seconds: number) {
       ws: WebSocket,
       retry: number,
       updated = Date.now();
-    const query = new URLSearchParams({ seconds: String(seconds) });
+    const query = new URLSearchParams(
+      span ? { from: String(span.from), to: String(span.to) } : { seconds: String(seconds) },
+    );
+    if (span?.session) query.set('session', span.session);
     if (ref) query.set('ref', ref);
     function update(data: View) {
       updated = Date.now();
@@ -120,7 +135,7 @@ function useLive(ref: string, seconds: number) {
       clearTimeout(retry);
       ws.close();
     };
-  }, [ref, seconds]);
+  }, [ref, seconds, span]);
   return { view, online, age };
 }
 
@@ -152,15 +167,25 @@ function Chart({
     const points = view.points;
     const byTime = new Map(points.map((p) => [p.time, p]));
     const end = points.at(-1)?.time ?? 0;
-    const count = points.length
-      ? Math.min((view.seconds * 1000) / view.bucket, 1 + (end - points[0].time) / view.bucket)
-      : 0;
-    const times = Array.from({ length: count }, (_, i) => end - (count - i - 1) * view.bucket);
+    const fixed = view.from !== null;
+    const count = fixed
+      ? Math.ceil((view.to! - view.from!) / view.bucket)
+      : points.length
+        ? Math.min((view.seconds * 1000) / view.bucket, 1 + (end - points[0].time) / view.bucket)
+        : 0;
+    const start = view.from ?? end - (count - 1) * view.bucket;
+    const times = Array.from({ length: count }, (_, i) => start + i * view.bucket);
+    const multiDay =
+      times.length && new Date(start).toDateString() !== new Date(times.at(-1)!).toDateString();
+    const stamp = (t: number) =>
+      (multiDay ? new Date(t).toLocaleDateString('ru-RU') + '\n' : '') +
+      clock(t) +
+      (view.bucket < 1000 ? '.' + String(t % 1000).padStart(3, '0') : '');
     const unit = metrics[fields[0]][2];
     chart.current?.setOption(
       {
         animation: false,
-        grid: { left: 40, top: 14, right: 19, bottom: 27 },
+        grid: { left: 40, top: 14, right: 19, bottom: multiDay ? 44 : 27 },
         tooltip: {
           trigger: 'axis',
           renderMode: 'richText',
@@ -173,7 +198,7 @@ function Chart({
         xAxis: {
           type: 'category',
           boundaryGap: false,
-          data: times.map(clock),
+          data: times.map(stamp),
           axisTick: { show: false },
           axisLine: { lineStyle: { color: '#294055' } },
           axisLabel: {
@@ -202,7 +227,7 @@ function Chart({
               const p = byTime.get(t);
               return !p || p.gap ? null : p[field];
             }),
-            showSymbol: count <= 2,
+            showSymbol: points.length <= 2 || points.filter((p) => p[field] != null).length * 2 < count,
             symbolSize: 6,
             connectNulls: false,
             itemStyle: { color },
@@ -239,13 +264,70 @@ function Chart({
   );
 }
 
+function Rebuild({ stream, version }: { stream: Stream; version: number }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const active = ['running', 'queued'].includes(stream.rebuildState);
+  async function start() {
+    setPending(true);
+    setError('');
+    try {
+      await api('streams/' + stream.ref + '/rebuild', 'POST');
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section className="panel rebuild">
+      <div>
+        <strong>Обработка RAW · v{stream.version}</strong>
+        <small aria-live="polite">
+          {active
+            ? 'Пересчёт · ' +
+              stream.rebuildPosition +
+              ' из ' +
+              stream.batches +
+              ' пакетов. Показаны прежние данные.'
+            : stream.rebuildState === 'failed'
+              ? 'Ошибка в пакете №' + stream.rebuildPosition + '. Сохранена предыдущая версия.'
+              : stream.version < version
+                ? 'Доступен декодер v' + version
+                : stream.rebuiltAt
+                  ? 'Пересчитано ' + date(stream.rebuiltAt)
+                  : 'Пересчёт обновляет все сеансы потока. Исходные пакеты сохраняются.'}
+        </small>
+      </div>
+      <button disabled={pending || active} onClick={start}>
+        <RefreshCw size={16} />
+        Пересчитать поток
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
 export default function Dashboard() {
-  const [ref, setRef] = useState('');
+  const [initial] = useState(selection);
+  const [ref, setRef] = useState(initial.ref);
+  const [span, setSpan] = useState<Span | undefined>(initial.span);
+  const [editing, setEditing] = useState(!!initial.span);
   const [seconds, setSeconds] = useState(60);
-  const { view, online, age } = useLive(ref, seconds);
+  const { view, online, age } = useLive(ref, seconds, span);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const stream = view?.streams.find((s) => s.ref === view.ref);
+  const extent = view?.extent;
+  const all =
+    extent?.start && extent.end
+      ? { from: Date.parse(extent.start), to: Date.parse(extent.end) + 1 }
+      : undefined;
+  function changeStream(next: string) {
+    setRef(next);
+    setSpan(undefined);
+    setEditing(false);
+  }
   const live =
     stream && !stream.closed && view && view.serverTime + age - Date.parse(stream.receivedAt) < 5500;
   const pending = stream ? Number(stream.batches) - Number(stream.projected) - Number(stream.errors) : 0;
@@ -256,7 +338,7 @@ export default function Dashboard() {
     setError('');
     try {
       const result = await api<{ ref: string }>('simulator/' + (view?.simulator ? 'stop' : 'start'), 'POST');
-      setRef(result.ref);
+      changeStream(result.ref);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -295,15 +377,17 @@ export default function Dashboard() {
           <h1>Телеметрия</h1>
           <span className={'signal' + (live && online ? ' receiving' : '')}>
             <i />
-            {!online
-              ? 'Подключение…'
-              : !stream
-                ? 'Нет потока'
-                : live
-                  ? 'В эфире'
-                  : stream.closed
-                    ? 'Завершён'
-                    : 'Нет связи с источником'}
+            {span && online
+              ? 'История'
+              : !online
+                ? 'Подключение…'
+                : !stream
+                  ? 'Нет потока'
+                  : live
+                    ? 'В эфире'
+                    : stream.closed
+                      ? 'Завершён'
+                      : 'Нет связи с источником'}
           </span>
         </div>
         {stream && control}
@@ -316,7 +400,8 @@ export default function Dashboard() {
           <div className="radar">
             <ChartNoAxesCombined size={36} />
           </div>
-          <h2>Первый поток телеметрии</h2>
+          <h2>{ref ? 'Поток недоступен' : 'Первый поток телеметрии'}</h2>
+          {ref && <a href="#dashboard">Вернуться к обзору</a>}
           <p>
             Запустите симулятор на 15 минут. Он создаст тестовые кадры, запишет их в RAW и обновит графики без
             подключения к игре.
@@ -329,7 +414,7 @@ export default function Dashboard() {
           <div className="dash-tools">
             <label className="streams">
               <Radio />
-              <select aria-label="Поток" value={stream.ref} onChange={(e) => setRef(e.target.value)}>
+              <select aria-label="Поток" value={stream.ref} onChange={(e) => changeStream(e.target.value)}>
                 <option value="">Следить за последним потоком</option>
                 {view.streams.map((s) => (
                   <option value={s.ref} key={s.ref}>
@@ -342,12 +427,50 @@ export default function Dashboard() {
             </label>
             <div className="range" aria-label="Интервал">
               {ranges.map(([n, label]) => (
-                <button key={n} aria-pressed={n === seconds} onClick={() => setSeconds(n)}>
+                <button
+                  key={n}
+                  aria-pressed={!editing && !span && n === seconds}
+                  onClick={() => {
+                    setSeconds(n);
+                    setSpan(undefined);
+                    setEditing(false);
+                  }}
+                >
                   {label}
                 </button>
               ))}
+              <button
+                disabled={!all}
+                aria-pressed={editing}
+                onClick={() => {
+                  if (!span && all)
+                    setSpan({ from: Math.max(all.from, all.to - seconds * 1000), to: all.to });
+                  setEditing(true);
+                  setRef(stream.ref);
+                }}
+              >
+                <CalendarDays size={15} />
+                Период
+              </button>
             </div>
           </div>
+          {editing && all && (
+            <>
+              <div className="scope">
+                <span>
+                  {span?.session ? 'Сеанс №' + span.session + ' · ' : ''}
+                  {new Date((span ?? all).from).toLocaleString('ru-RU')} –{' '}
+                  {new Date((span ?? all).to - 1).toLocaleString('ru-RU')}
+                </span>
+                {initial.span?.session && initial.ref === stream.ref && (
+                  <button onClick={() => setSpan({ ...initial.span! })}>Весь сеанс</button>
+                )}
+                <button onClick={() => setSpan(all)}>Весь поток</button>
+              </div>
+              <IntervalForm key={JSON.stringify(span ?? stream.ref)} value={span ?? all} apply={setSpan} />
+            </>
+          )}
+          {span && !view.points.length && <p role="status">За выбранный период нет измерений.</p>}
           <div className="summary">
             {cards.map(({ key, label, icon: Icon, extra }) => (
               <div className={'panel stat ink-' + key} key={key}>
@@ -367,6 +490,8 @@ export default function Dashboard() {
             <Chart view={view} fields={['ping']} title="Задержка · мс" />
             <Chart view={view} fields={['cpu', 'gpu']} title="Загрузка · %" percent />
             <Chart view={view} fields={['cpu_temp', 'gpu_temp']} title="Температура · °C" />
+            <Chart view={view} fields={['frame', 'gpu_frame']} title="Время кадра · мс" />
+            <Chart view={view} fields={['loss']} title="Потери пакетов · %" />
           </div>
           <div className="panel archive">
             <div>
@@ -387,8 +512,10 @@ export default function Dashboard() {
               <span>{live ? 'Запись идёт' : 'Поток не закрыт'}</span>
             )}
           </div>
+          <Rebuild key={stream.ref} stream={stream} version={view.decoderVersion} />
           <p className="footnote">
-            Среднее за {view.bucket / 1000} с · {last ? 'Последняя точка ' + clock(last.time) : 'Нет точек'} ·{' '}
+            Среднее за {view.bucket < 1000 ? view.bucket + ' мс' : view.bucket / 1000 + ' с'} ·{' '}
+            {last ? 'Последняя точка ' + clock(last.time) : 'Нет точек'} ·{' '}
             {stream.simulator ? 'Синтетические данные' : 'Тестовый источник'}
           </p>
         </>

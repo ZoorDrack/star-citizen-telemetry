@@ -4,9 +4,10 @@ import { Kysely, PostgresDialect, sql } from 'kysely';
 import type { Pool, Client } from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { digest } from '../src/context.ts';
-import { decodeBatch, encodeBatch, mediaType } from '../src/telemetry/codec.ts';
+import { decodeBatch, encodeBatch, mediaType, frameType } from '../src/telemetry/codec.ts';
 import { syntheticBatch } from '../src/telemetry/synthetic.ts';
-import { processOne } from '../src/telemetry/project.ts';
+import { history } from '../src/telemetry/sessions.ts';
+import { processOne, requestRebuild, rebuildOne } from '../src/telemetry/project.ts';
 import { snapshot } from '../src/telemetry/dashboard.ts';
 import { archiveInfo, persist, resolveDevice, IngestError } from '../src/telemetry/store.ts';
 
@@ -16,6 +17,7 @@ export async function checkPipeline(
   admin: Client,
   cookie: string,
   token: string,
+  migrate: () => void,
 ) {
   const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }) });
   const source = (await resolveDevice(db, 'Bearer ' + token))!;
@@ -119,4 +121,109 @@ export async function checkPipeline(
   assert.equal(aggregated.points[1].gap, true);
   assert.equal(aggregated.points[2].cpu, null);
   assert.equal(aggregated.points[2].gpu, 90);
+
+  const rebuild = (ref: string, origin = 'https://relay.example.com') =>
+    api.inject({
+      url: '/v1/streams/' + ref + '/rebuild',
+      method: 'POST',
+      headers: { cookie, origin },
+    });
+  const dashboard = async (ref: string, suffix = '') => (await get('dashboard?ref=' + ref + suffix)).json();
+  assert.equal((await api.inject({ url: '/v1/sessions' })).statusCode, 401);
+  assert.equal((await get('sessions?page=-1')).statusCode, 400);
+  const sessions = (await get('sessions?page=0')).json();
+  assert.equal(sessions.sessions.length, 1);
+  assert.equal(sessions.sessions[0].playedMs, '1950');
+  assert.equal(sessions.sessions[0].endReason, 'final');
+  assert.deepEqual((await history(db, other, 0)).sessions, []);
+  assert.equal(await requestRebuild(db, other, before.ref), 'missing');
+  assert.equal((await rebuild(before.ref, 'https://elsewhere.example')).statusCode, 403);
+  assert.equal((await rebuild(randomUUID())).statusCode, 404);
+  for (const q of [
+    '&to=10',
+    '&from=10',
+    '&from=9&to=1',
+    '&from=0&to=1&seconds=60',
+    '&from=foo&to=100',
+    '&session=0',
+  ]) {
+    assert.equal((await get('dashboard?ref=' + before.ref + q)).statusCode, 400);
+  }
+  const slice = await dashboard(before.ref, '&from=' + time + '&to=' + (time + 1000) + '&session=1');
+  assert.equal(slice.points.length, 20);
+  assert.equal(slice.points.at(-1).time, time + 950);
+  assert.ok(slice.points[0].gpu_frame > 0);
+  assert.equal(
+    (await dashboard(before.ref, '&from=' + time + '&to=' + (time + 1000) + '&session=2')).points.length,
+    0,
+  );
+  assert.equal((await dashboard(before.ref, '&from=0&to=86400000')).points.length, 0);
+  const wide = await dashboard(before.ref, '&from=0&to=2000000000000');
+  assert.ok(wide.points.length > 0 && wide.bucket * 480 >= wide.to);
+  // Simulate an older decoder and verify there is no partial publication.
+  await admin.query('UPDATE relay.performance SET gpu_ms=NULL WHERE stream_id=$1', [stream]);
+  await admin.query('UPDATE relay.stream SET decoder_version=1 WHERE ref=$1', [before.ref]);
+  migrate();
+  assert.equal((await dashboard(before.ref)).streams[0].rebuildState, 'queued');
+  assert.equal((await rebuild(before.ref)).statusCode, 409);
+  assert.ok(await rebuildOne(db));
+  migrate();
+  const mid = await dashboard(before.ref);
+  assert.equal(mid.streams[0].rebuildPosition, '1');
+  assert.equal(mid.streams[0].generation, 1);
+  assert.equal(mid.points[0].gpu_frame, null);
+  assert.equal((await get('sessions')).json().sessions.length, 1);
+  assert.ok(await rebuildOne(db));
+  const published = await dashboard(before.ref);
+  assert.equal(published.streams[0].generation, 2);
+  assert.equal(published.streams[0].rebuildState, 'done');
+  assert.deepEqual(published.points, points);
+  assert.deepEqual((await get('archives/' + before.ref)).rawPayload, raw);
+  assert.equal((await get('sessions')).json().sessions.length, 1);
+  assert.equal((await rebuild(unsupported.ref)).statusCode, 202);
+  await rebuildOne(db);
+  const failed = await dashboard(unsupported.ref);
+  assert.equal(failed.streams[0].rebuildState, 'failed');
+  assert.equal(failed.streams[0].generation, 1);
+  migrate();
+  assert.equal(await rebuildOne(db), false);
+
+  // Two sessions in a single stream. Rebuild must catch up with newly arriving batches.
+  const multiId = randomUUID();
+  const sample = (at: number, sequence: number, state: number) => ({
+    capturedUnixMs: String(at),
+    gameFrame: frameType
+      .encode(
+        frameType.fromObject({
+          header: { sequence: String(sequence) },
+          game: { state, debug: { fps: sequence } },
+        }),
+      )
+      .finish(),
+  });
+  const send = async (no: number, samples: ReturnType<typeof sample>[], finalBatch = false) => {
+    const batch = { ...decodeBatch(body), streamId: multiId, batchNo: String(no), samples, finalBatch };
+    return persist(db, source, batch, encodeBatch(batch), 0n);
+  };
+  const multi = await send(0, [sample(100, 1, 3), sample(120, 2, 3), sample(130, 3, 1), sample(140, 4, 3)]);
+  await send(1, [sample(190, 5, 3)]);
+  await Promise.all([processOne(db), processOne(db)]);
+  while (await processOne(db)) {}
+  await rebuild(multi.ref);
+  await rebuildOne(db);
+  await send(2, [sample(260, 6, 3)], true);
+  await rebuildOne(db);
+  assert.equal(await rebuildOne(db), false);
+  await processOne(db);
+  assert.ok(await rebuildOne(db));
+  const recent = (await get('sessions')).json().sessions;
+  assert.equal(recent.length, 3);
+  assert.equal(recent[1].playedMs, '120');
+  assert.equal(recent[2].playedMs, '20');
+  assert.equal(recent[2].endReason, 'menu');
+  const second = await dashboard(multi.ref, '&from=100&to=261&session=2');
+  assert.equal(second.points[0].fps, 4);
+  assert.equal(second.points.at(-1).fps, 6);
+  assert.equal(second.streams[0].rebuildState, 'done');
+  assert.equal((await sql`SELECT 1 FROM relay.game_session`.execute(db)).rows.length, 0);
 }

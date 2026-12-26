@@ -1,3 +1,4 @@
+import { decoderVersion } from './sessions.ts';
 import { sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { asOwner, digest, type Database } from '../context.ts';
@@ -48,8 +49,8 @@ export async function persist(db: Database, source: Source, batch: Batch, body: 
       AND token_hash=${keyHash} AND paired_at IS NOT NULL AND revoked_at IS NULL FOR SHARE`.execute(tx);
     if (!active.rows.length) throw new IngestError(401, 'unauthorized');
     if (batchNo === '0') {
-      await sql`INSERT INTO relay.stream(owner_id,device_id,stream_id,desktop_version,schema_sha256,game_build)
-        VALUES (${owner},${device},${streamId},${desktopVersion},${schemaSha256},${gameBuild ?? null})
+      await sql`INSERT INTO relay.stream(owner_id,device_id,stream_id,desktop_version,schema_sha256,game_build,decoder_version)
+        VALUES (${owner},${device},${streamId},${desktopVersion},${schemaSha256},${gameBuild ?? null},${decoderVersion})
         ON CONFLICT(owner_id,device_id,stream_id) DO NOTHING`.execute(tx);
     }
     const stream = (
