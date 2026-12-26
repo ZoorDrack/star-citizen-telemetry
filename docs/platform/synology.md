@@ -4,6 +4,8 @@
 
 Если нужен встроенный HTTPS без обратного прокси, используйте [обычную установку](install.md#1-подготовить-сервер).
 
+**Если образы уже собраны с `-p relay`, а проект `verse-relay` выдаёт `failed to read dockerfile`**, сохраните имя проекта и `.env`. Переходите к [запуску готовых образов](#запуск-готовых-образов). Для этого достаточно [файла для Container Manager](../../infrastructure/synology/docker-compose.yml).
+
 ## 1. Выберите имя и порты
 
 Замените `relay.example.com` своим доменом. Проверьте, что сертификат в DSM покрывает это имя. Используйте отдельное имя без пути вроде `/relay`.
@@ -18,7 +20,18 @@ Windows Relay подключается только к локальным адр
 
 ## 2. Подготовьте проект
 
-Нужны Container Manager с Compose v2, SSH и OpenSSL. В примерах корень исходников находится в `/volume1/docker/verse-relay`. В нём должны лежать `compose.yaml`, `Dockerfile`, `.dockerignore` и каталоги проекта. Если Compose v2 установлен как `docker-compose`, замените `docker compose` на `docker-compose` в командах ниже.
+Нужны Container Manager с Compose v2, SSH и OpenSSL. В примерах используется отдельная команда `docker-compose`, доступная на Synology. Проверьте версию и каталог по SSH.
+
+```sh
+sudo docker-compose version
+cd /volume1/docker/verse-relay
+pwd
+ls -l Dockerfile .dockerignore compose.yaml infrastructure/synology/docker-compose.yml
+```
+
+Если на вашей версии DSM установлен только плагин Compose v2, используйте `sudo docker compose` вместо `sudo docker-compose`. Ошибка `unknown shorthand flag: 'p' in -p` у `docker compose` означает, что Docker CLI не распознал подкоманду Compose. В этом случае используйте команды через дефис.
+
+Путь в примерах соответствует каталогу `/docker/verse-relay` в File Station. После распаковки архива проверьте, не оказались ли исходники во вложенной папке. Для сборки нужен корень репозитория с файлами из команды выше и каталогами `apps`, `docs`, `infrastructure` и `third_party`.
 
 ### Первая установка
 
@@ -45,15 +58,66 @@ RELAY_ORIGIN=https://relay.example.com
 
 ## 3. Соберите и запустите
 
-В каталоге проекта подготовьте файл для DSM. Команда `cp` подходит для стандартной конфигурации. Если вы меняли `docker-compose.yml` вручную, перенесите изменения из `compose.yaml` с сохранением своих настроек.
+| Этап | Файл | Имя в примере |
+|---|---|---|
+| Сборка по SSH | [compose.yaml](../../compose.yaml) из корня исходников | `-p relay` задаёт префикс образов |
+| Запуск в DSM | [docker-compose.yml](../../infrastructure/synology/docker-compose.yml) без секций `build` | `verse-relay` задаёт имя проекта, сети и томов |
+
+### Сборка по SSH
+
+Выполните из корня исходников рядом с `.env`. Если уже собрали эту версию с `-p relay` по старой инструкции, повторная сборка не нужна.
 
 ```sh
-cp compose.yaml docker-compose.yml
-sudo docker compose -p relay -f docker-compose.yml config --quiet
-sudo docker compose -p relay -f docker-compose.yml build api web
+sudo docker-compose -p relay -f compose.yaml config --quiet
+sudo docker-compose -p relay -f compose.yaml build api web
 ```
 
-В **Container Manager → Проект** создайте проект `relay` в каталоге `/docker/verse-relay` с подготовленным `docker-compose.yml`. Для уже существующего проекта сохраните его имя и в командах выше, обновите YAML и пересоздайте контейнеры с новой конфигурацией. Простого перезапуска старого контейнера недостаточно. Web Station не требуется. Успешная миграция завершает работу со статусом `Exited (0)`.
+### Запуск готовых образов
+
+1. Проверьте, что оба образа есть на том же NAS.
+
+   ```sh
+   sudo docker image inspect relay-api:local relay-web:latest --format '{{.RepoTags}}'
+   ```
+
+   Если образы называются `verse-relay-api:local` и `verse-relay-web:latest`, укажите `RELAY_IMAGE_PREFIX=verse-relay` в `.env`. Для стандартной сборки с `-p relay` оставьте переменную незаданной. При отсутствии образов проверьте `sudo docker image ls` и выполните сборку выше.
+
+2. Откройте **Container Manager → Проект**. Для уже созданного проекта откройте редактор YAML и замените прежнюю копию `compose.yaml` содержимым [файла для DSM](../../infrastructure/synology/docker-compose.yml). Сохраните собственные изменения, если они были. **Сохраните прежнее имя проекта**, чтобы подключить те же тома PostgreSQL и Caddy. Удалять проект или тома не требуется.
+
+   Для нового проекта положите этот файл под именем `docker-compose.yml` рядом с `.env`. При установке из корня исходников можно скопировать его командой ниже. Если там уже есть старый YAML, сохраните его копию и проверьте свои изменения перед заменой.
+
+   ```sh
+   cp -i infrastructure/synology/docker-compose.yml docker-compose.yml
+   ```
+
+   Создайте проект `verse-relay` в каталоге `/docker/verse-relay` и выберите этот `docker-compose.yml`. Web Station не требуется. Для запуска достаточно `.env` и `docker-compose.yml`. Закрытый файл `.env` должен находиться в каталоге проекта DSM. Не вставляйте секреты в редактор YAML.
+
+3. Проверьте файл в каталоге проекта. Если ваше имя проекта отличается, подставьте его вместо `verse-relay`.
+
+   ```sh
+   sudo docker-compose -p verse-relay -f docker-compose.yml config --quiet
+   sudo docker-compose -p verse-relay -f docker-compose.yml config --images
+   ```
+
+   При стандартной сборке ожидаются `postgres:16-alpine`, `relay-api:local` и `relay-web:latest`. Образ API используют три сервиса. Примените изменения в DSM и запустите проект. При первом запуске Docker может загрузить PostgreSQL. Успешная миграция завершает работу со статусом `Exited (0)`.
+
+4. Проверьте состояния контейнеров.
+
+   ```sh
+   sudo docker-compose -p verse-relay -f docker-compose.yml ps -a
+   ```
+
+Указывайте `-f docker-compose.yml` явно. Если в каталоге также есть `compose.yaml`, Compose может выбрать его по умолчанию и снова запустить сборку.
+
+### Если BuildKit не нашёл Dockerfile
+
+У старого файла с `build.context: .` путь к `Dockerfile` отсчитывается от каталога Compose. Если с именем `relay` сборка по SSH прошла, а в DSM появляется `[verse-relay-web internal] load build definition`, DSM пытается собрать ещё один набор образов. Проверьте, что в активном YAML проекта нет секций `build`. Путь `/volume1/@docker/tmp/buildkit-mount…` временный, копировать туда файлы не нужно.
+
+Если ошибку выдаёт сама сборка по SSH, проверьте каталог из шага 2, регистр имени `Dockerfile` и отсутствие расширения `.txt`. Запускайте сборку только с корневым `compose.yaml`.
+
+### Обновление
+
+Сохраните резервную копию БД, `.env` и тома Caddy. Обновите исходники и повторите сборку с прежним префиксом. Сверьте YAML проекта с новой версией файла для DSM. Пересоздайте контейнеры с новыми образами под прежним именем проекта. Это можно сделать из каталога проекта по SSH командой `sudo docker-compose -p verse-relay -f docker-compose.yml up -d --no-build`. Простой перезапуск старых контейнеров не меняет образы.
 
 ## 4. Настройте обратный прокси DSM
 
