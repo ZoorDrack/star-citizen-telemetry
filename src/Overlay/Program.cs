@@ -17,7 +17,8 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        using var form = new OverlayWindow(args.Contains("--demo"));
+        bool serverDemo = args.Contains("--demo-server");
+        using var form = new OverlayWindow(serverDemo || args.Contains("--demo"), serverDemo);
         RegisteredWaitHandle? listener = null;
         form.Load += (_, _) =>
         {

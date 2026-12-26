@@ -2,7 +2,7 @@
 
 [Развёртывание с Web и Caddy](../../docs/platform/install.md) · [Схема данных](../../docs/platform/database.md) · [Разрешения](../../docs/platform/permissions.md)
 
-Node.js 24, TypeScript, Fastify 5, Better Auth, Kysely и PostgreSQL 16. Для синтетических данных реализованы приём Protobuf + Zstandard, хранение RAW, обработка в отдельном процессе и личная панель. Подключение Windows-клиента в эту версию не входит.
+Node.js 24, TypeScript, Fastify 5, Better Auth, Kysely и PostgreSQL 16. Для синтетических данных реализованы приём Protobuf + Zstandard, хранение RAW, обработка в отдельном процессе и личная панель. [Клиент Windows](../../README.md#отправка-демо-на-relay-server) поддерживает привязку и передачу синтетических замеров по HTTPS.
 
 ## Сессия браузера
 

@@ -4,11 +4,15 @@
     <RootNamespace>Relay</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Relay.Tests" />
     <PackageReference Include="Google.Protobuf" Version="3.37.1" />
     <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
     <PackageReference Include="Grpc.Tools" Version="2.85.0" PrivateAssets="all" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <Protobuf Include="../../third_party/sc-sdk/proto/**/*.proto" ProtoRoot="../../third_party/sc-sdk/proto" />
+    <Protobuf Include="../../docs/platform/relay.proto" ProtoRoot="../../docs/platform" GrpcServices="None" />
+    <EmbeddedResource Include="../../third_party/sc-sdk/proto/sc/game/telemetry/v1/*.proto" LogicalName="Relay.SDK.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../third_party/play/*.ttf" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -71,14 +71,4 @@ internal sealed partial class OverlayWindow
             if (closeAfterExport && !IsDisposed) Close();
         }
     }
-
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
-        if (exporting && e.CloseReason == CloseReason.UserClosing)
-        {
-            closeAfterExport = true;
-            e.Cancel = true;
-        }
-        base.OnFormClosing(e);
-    }
 }

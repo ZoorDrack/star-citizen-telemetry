@@ -6,7 +6,19 @@ public sealed class Demo
     private readonly Random random = new(2942);
     private int second;
 
-    public void Tick(Timeline history, DateTimeOffset at)
+    // Only fresh demo ticks can enter the uploader. Never read the UI cursor,
+    // the game's Signal or HardwareMonitor from the network path.
+    public sealed class Reading
+    {
+        internal Reading(long time, ulong sequence, Game game, Hardware hardware) =>
+            (Time, Sequence, Game, Sensors) = (time, sequence, game, hardware);
+        internal long Time { get; }
+        internal ulong Sequence { get; }
+        internal Game Game { get; }
+        internal Hardware Sensors { get; }
+    }
+
+    public Reading Tick(Timeline history, DateTimeOffset at)
     {
         double t = ++second;
         double Wave(double scale) => Math.Sin(t / scale);
@@ -23,6 +35,7 @@ public sealed class Demo
             gpu, 70 + Wave(9) * 2);
         var session = TimeSpan.FromSeconds(second);
         history.Add(at, new(Link.Demo, game), hardware, new(session, TimeSpan.FromHours(128.5) + session));
+        return new(at.ToUnixTimeMilliseconds(), (ulong)second, game, hardware);
     }
 
     public void Seed(Timeline history, DateTimeOffset now)

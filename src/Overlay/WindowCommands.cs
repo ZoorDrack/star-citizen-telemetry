@@ -149,6 +149,7 @@ internal sealed partial class OverlayWindow
         }
 
         Item("Подключение к игре…", () => { Show(); Configure(); });
+        Item(server.MenuText, ConfigureServer);
         menu.Items.Add(ExportMenu());
         if (prefs.ProtectedKey != null)
             Item("Забыть сохранённую фразу", () => { prefs.Remember(null); prefs.Save(); });

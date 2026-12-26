@@ -13,6 +13,7 @@ internal sealed class Preferences
     internal static readonly int[] SrvThresholds = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
     public int Port { get; set; } = Telemetry.DefaultPort;
+    public string? ProtectedDevice { get; set; }
     public string? ProtectedKey { get; set; }
     public int Zoom { get; set; } = 100;
     public int Opacity { get; set; } = 95;
@@ -68,6 +69,50 @@ internal sealed class Preferences
         {
             MessageBox.Show("Windows не удалось защитить фразу. Она останется только в памяти.", "Relay");
         }
+    }
+
+    // Bind the server origin, device identifier and bearer key together. A local
+    // edit to a plain-text address must never redirect an existing credential.
+    private static readonly byte[] DevicePurpose = "Relay.ServerDevice.v1"u8.ToArray();
+
+    public ServerDevice? LoadDevice()
+    {
+        if (string.IsNullOrEmpty(ProtectedDevice)) return null;
+        try
+        {
+            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(ProtectedDevice), DevicePurpose,
+                DataProtectionScope.CurrentUser);
+            try
+            {
+                var device = JsonSerializer.Deserialize<ServerDevice>(bytes);
+                return device?.Valid == true ? device : null;
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        catch (Exception e) when (e is FormatException or CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void RememberDevice(ServerDevice? device)
+    {
+        ProtectedDevice = null;
+        if (device != null)
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(device);
+            try
+            {
+                ProtectedDevice = Convert.ToBase64String(ProtectedData.Protect(bytes, DevicePurpose,
+                    DataProtectionScope.CurrentUser));
+            }
+            catch (CryptographicException)
+            {
+                MessageBox.Show("Не удалось защитить ключ. Привязка сохранится только до выхода.", "Relay");
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+        Save();
     }
 
     public void Save()

@@ -8,6 +8,7 @@ namespace Relay;
 internal sealed partial class OverlayWindow : Form
 {
     private readonly Preferences prefs = Preferences.Load();
+    private readonly ServerLink server;
     private readonly Timeline history = new();
     private readonly PanelRenderer renderer = new();
     private readonly System.Windows.Forms.Timer clock = new() { Interval = 1000 };
@@ -25,8 +26,9 @@ internal sealed partial class OverlayWindow : Form
     private float scale;
     private string key = "";
 
-    public OverlayWindow(bool demoMode)
+    public OverlayWindow(bool demoMode, bool showServer)
     {
+        server = new(prefs);
         Text = "Relay";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -56,19 +58,42 @@ internal sealed partial class OverlayWindow : Form
         {
             FitPanel();
             key = prefs.LoadKey();
-            if (demoMode) Start(true);
+            if (demoMode)
+            {
+                Start(true);
+                if (showServer) BeginInvoke(ConfigureServer);
+            }
             else if (Telemetry.ValidKey(key)) Start(false);
             else Configure();
         };
     }
 
-    private void Configure()
+    private void ConfigureServer()
+    {
+        if (configuring) return;
+        configuring = true;
+        try
+        {
+            Show();
+            SetLocked(false);
+            using var dialog = new ServerDialog(server, demo != null) { Icon = Icon };
+            dialog.ShowDialog(this);
+        }
+        finally { configuring = false; }
+    }
+
+    private async void Configure()
     {
         if (configuring) return;
         configuring = true;
         SetLocked(false);
         using var dialog = new ConnectionDialog(key, prefs, connection?.Latest.Signal.Link ?? Link.Waiting) { Icon = Icon };
         var result = dialog.ShowDialog(this);
+        if ((result is DialogResult.OK or DialogResult.Retry) && !await server.EndDemoAsync(this))
+        {
+            configuring = false;
+            return;
+        }
         configuring = false;
         if (result == DialogResult.OK)
         {
@@ -97,6 +122,7 @@ internal sealed partial class OverlayWindow : Form
         }
         else
         {
+            tray.Text = "Relay  ·  Телеметрия";
             hardware ??= new();
             if (playtimeStore == null && !storageWarning) LoadPlaytime();
             connection = new(key, prefs.Port, total);
@@ -108,7 +134,13 @@ internal sealed partial class OverlayWindow : Form
 
     private void Tick()
     {
-        if (demo != null) demo.Tick(history, DateTimeOffset.Now);
+        if (demo != null)
+        {
+            var reading = demo.Tick(history, DateTimeOffset.Now);
+            server.Upload?.Capture(reading);
+            var label = server.Upload == null ? "Relay  ·  Демо" : server.MenuText;
+            if (tray.Text != label) tray.Text = label;
+        }
         else if (connection != null)
         {
             var snapshot = connection.Latest;
@@ -272,10 +304,31 @@ internal sealed partial class OverlayWindow : Form
         if (dragged) FitPanel();
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (exporting && e.CloseReason == CloseReason.UserClosing)
+        {
+            closeAfterExport = true;
+            e.Cancel = true;
+        }
+        base.OnFormClosing(e);
+        if (e.Cancel || e.CloseReason != CloseReason.UserClosing || server.Upload == null) return;
+        e.Cancel = true;
+        if (configuring) return;
+        configuring = true;
+        BeginInvoke(async () =>
+        {
+            bool close = await server.EndDemoAsync(this);
+            configuring = false;
+            if (close && !IsDisposed) Close();
+        });
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         clock.Stop();
         StopConnection();
+        server.Dispose();
         tray.Visible = false;
         prefs.Left = Left;
         prefs.Top = Top;
