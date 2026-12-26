@@ -14,11 +14,13 @@ COPY apps/web/src ./src
 RUN pnpm run build
 
 FROM node:24-alpine AS server
-WORKDIR /app
+WORKDIR /relay/apps/server
 ENV NODE_ENV=production
 COPY --chown=node:node --from=server-deps /app/ ./
 COPY --chown=node:node apps/server/src ./src
 COPY --chown=node:node apps/server/migrations ./migrations
+COPY --chown=node:node docs/platform/relay.proto /relay/docs/platform/relay.proto
+COPY --chown=node:node third_party/sc-sdk /relay/third_party/sc-sdk
 USER node
 CMD ["node", "src/main.ts"]
 

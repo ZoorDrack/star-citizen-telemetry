@@ -12,3 +12,9 @@
 !apps/web/index.html
 !infrastructure/
 !infrastructure/Caddyfile
+!docs/
+!docs/platform/
+!docs/platform/relay.proto
+!third_party/
+!third_party/sc-sdk/
+!third_party/sc-sdk/**

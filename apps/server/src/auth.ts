@@ -1,3 +1,5 @@
+import { telemetry } from './telemetry/routes.ts';
+import { IngestError } from './telemetry/store.ts';
 import { timingSafeEqual } from 'node:crypto';
 import { betterAuth } from 'better-auth';
 import { Kysely, PostgresDialect, sql } from 'kysely';
@@ -71,6 +73,8 @@ function registerRoutes(api: FastifyInstance, pool: Pool, config: AuthConfig) {
     }
   });
   api.setErrorHandler((error, _request, reply) => {
+    if (error instanceof IngestError)
+      return reply.code(error.status).send({ code: error.message, expected_no: error.expected });
     const status = (error as { statusCode?: number }).statusCode ?? 500;
     if (status === 429) return reply.code(429).send({ code: 'rate_limited' });
     if (status >= 400 && status < 500) return reply.code(status).send({ code: 'invalid_request' });
@@ -78,7 +82,7 @@ function registerRoutes(api: FastifyInstance, pool: Pool, config: AuthConfig) {
   });
 
   api.get('/ready', async () => {
-    await sql`SELECT 1 FROM relay.installation LIMIT 1`.execute(db);
+    await sql`SELECT 1 FROM relay.projection_job LIMIT 1`.execute(db);
     return { status: 'ready' };
   });
 
@@ -155,4 +159,5 @@ function registerRoutes(api: FastifyInstance, pool: Pool, config: AuthConfig) {
     finish(await auth.api.signOut({ headers: sessionHeaders(request), asResponse: true }), reply),
   );
   devices(api, db, user);
+  telemetry(api, db, user, config.origin);
 }

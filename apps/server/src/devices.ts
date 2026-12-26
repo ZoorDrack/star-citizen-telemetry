@@ -127,7 +127,7 @@ export function devices(api: FastifyInstance, db: Database, identify: Identify) 
       SELECT device_id AS id, name, created_at AS "createdAt", paired_at AS "pairedAt", revoked_at AS "revokedAt",
         CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN paired_at IS NOT NULL THEN 'active'
           WHEN pair_until > now() THEN 'pending' ELSE 'expired' END AS status
-      FROM relay.device WHERE owner_id=${owner.id} ORDER BY created_at DESC`.execute(tx),
+      FROM relay.device WHERE owner_id=${owner.id} AND NOT simulator ORDER BY created_at DESC`.execute(tx),
     );
     return { devices: result.rows };
   });
@@ -142,7 +142,7 @@ export function devices(api: FastifyInstance, db: Database, identify: Identify) 
       if (!owner) return reply.code(401).send();
       const result = await asOwner(db, owner.id, (tx) =>
         sql`
-      UPDATE relay.device SET name=${request.body.name.trim()} WHERE device_id=${request.params.id}
+      UPDATE relay.device SET name=${request.body.name.trim()} WHERE NOT simulator AND device_id=${request.params.id}
       AND owner_id=${owner.id} AND revoked_at IS NULL RETURNING device_id`.execute(tx),
       );
       return reply.code(result.rows.length ? 204 : 404).send();
@@ -157,7 +157,7 @@ export function devices(api: FastifyInstance, db: Database, identify: Identify) 
       if (!owner) return reply.code(401).send();
       const result = await asOwner(db, owner.id, (tx) =>
         sql`
-      UPDATE relay.device SET revoked_at=coalesce(revoked_at,now()) WHERE device_id=${request.params.id}
+      UPDATE relay.device SET revoked_at=coalesce(revoked_at,now()) WHERE NOT simulator AND device_id=${request.params.id}
       AND owner_id=${owner.id} RETURNING device_id`.execute(tx),
       );
       return reply.code(result.rows.length ? 204 : 404).send();

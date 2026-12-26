@@ -1,3 +1,4 @@
+import { checkPipeline } from './telemetry.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -103,6 +104,7 @@ test(
       (await api.inject({ url: '/v1/devices', headers: { authorization: 'Bearer ' + token } })).statusCode,
       401,
     );
+    await checkPipeline(api, pool, admin, cookie, token);
     const list = await get('devices', cookie);
     assert.equal(list.json().devices[0].status, 'active');
     assert.ok(!list.body.includes(token));
@@ -134,6 +136,7 @@ test(
     );
     assert.equal((await api.inject({ method: 'DELETE', url, headers: { origin, cookie } })).statusCode, 204);
     assert.equal((await machine('device/verify', token)).statusCode, 401);
+    assert.equal((await machine('streams/' + randomUUID() + '/batches/0', token)).statusCode, 401);
     assert.equal((await get('devices', cookie)).json().devices[0].status, 'revoked');
     const cancelled = (await post('pairings', { name: 'Cancelled' })).json();
     const pending = (await post('pairings/preview', { code: cancelled.code }, cookie)).json();

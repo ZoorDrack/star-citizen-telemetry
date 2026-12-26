@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { api, message } from './api';
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowRight,
+  LayoutDashboard,
   Check,
   ChevronRight,
   Eye,
@@ -19,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import './screen.css';
+import './dashboard.css';
 
 type User = { name: string; email: string; role: 'admin' | 'user' };
 type Session = { setupRequired: boolean; user: User | null };
@@ -35,32 +38,6 @@ const statuses = {
   expired: 'Код истёк',
   revoked: 'Доступ отозван',
 };
-
-async function api<T>(path: string, method = 'GET', data?: object): Promise<T> {
-  const response = await fetch('/v1/' + path, {
-    method,
-    headers: data ? { 'Content-Type': 'application/json' } : {},
-    body: data ? JSON.stringify(data) : undefined,
-  });
-  if (!response.ok) {
-    const { code } = await response.json().catch(() => ({}));
-    if (response.status === 401 && path !== 'login') location.reload();
-    const messages: Record<number, string> = {
-      400: 'Проверьте введённые данные.',
-      401: 'Проверьте адрес почты и пароль.',
-      403: code === 'invalid_key' ? 'Неверный ключ установки.' : 'Откройте сервер по адресу из RELAY_ORIGIN.',
-      404: path.startsWith('pairings') ? 'Код неверен, уже использован или истёк.' : 'Устройство не найдено.',
-      409: 'Администратор уже создан. Обновите страницу для входа.',
-      429: 'Слишком много попыток. Повторите через минуту.',
-    };
-    throw new Error(messages[response.status] ?? 'Сервер недоступен. Повторите попытку.');
-  }
-  return response.status === 204 ? (undefined as T) : response.json();
-}
-
-function message(error: unknown) {
-  return error instanceof TypeError ? 'Нет связи с сервером.' : (error as Error).message;
-}
 
 function Mark() {
   return (
@@ -365,8 +342,8 @@ function Devices({ user }: { user: User }) {
                 {pair.code}
               </p>
               <p>
-                Аккаунт {user.email}. Ключ предназначен только для записи. Приём телеметрии ещё не подключён.
-                Подтверждайте только свои запросы.
+                Аккаунт {user.email}. Ключ предназначен только для записи. Тестируйте только на синтетических
+                данных. Подтверждайте только свои запросы.
               </p>
               <button className="primary" disabled={busy}>
                 <Check />
@@ -427,7 +404,14 @@ function Devices({ user }: { user: User }) {
   );
 }
 
+const Dashboard = lazy(() => import('./dashboard'));
 function App() {
+  const [showDevices, setShowDevices] = useState(location.hash === '#devices');
+  useEffect(() => {
+    const changed = () => setShowDevices(location.hash === '#devices');
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState('');
   async function reload() {
@@ -450,6 +434,18 @@ function App() {
     <>
       <header>
         <Mark />
+        {user && (
+          <nav>
+            <a href="#dashboard" aria-current={!showDevices ? 'page' : undefined}>
+              <LayoutDashboard size={17} />
+              Обзор
+            </a>
+            <a href="#devices" aria-current={showDevices ? 'page' : undefined}>
+              <Monitor size={17} />
+              Устройства
+            </a>
+          </nav>
+        )}
         {user ? (
           <div className="profile">
             <div>
@@ -474,7 +470,19 @@ function App() {
           <button onClick={() => location.reload()}>Обновить</button>
         </main>
       ) : user ? (
-        <Devices user={user} />
+        showDevices ? (
+          <Devices user={user} />
+        ) : (
+          <Suspense
+            fallback={
+              <main>
+                <p>Загрузка графиков…</p>
+              </main>
+            }
+          >
+            <Dashboard />
+          </Suspense>
+        )
       ) : (
         session && <Login setup={session.setupRequired} reload={reload} />
       )}

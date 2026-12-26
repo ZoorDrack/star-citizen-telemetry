@@ -50,6 +50,12 @@ try {
     GRANT SELECT, INSERT ON relay.account, relay.installation TO relay_app;
     GRANT SELECT, INSERT, UPDATE, DELETE ON relay.pairing TO relay_app;
     GRANT SELECT, INSERT, UPDATE(name, token_hash, paired_at, revoked_at) ON relay.device TO relay_app;
+    GRANT UPDATE(raw_bytes) ON relay.account TO relay_app;
+    GRANT SELECT, INSERT, UPDATE(next_no, closed, received_at, raw_bytes, samples, projected, errors)
+      ON relay.stream TO relay_app;
+    GRANT SELECT, INSERT, UPDATE(status) ON relay.batch TO relay_app;
+    GRANT SELECT, INSERT ON relay.performance TO relay_app;
+    GRANT SELECT, INSERT, DELETE, UPDATE(job_id) ON relay.projection_job TO relay_app;
     GRANT EXECUTE ON FUNCTION relay.demo_report(bytea, uuid, uuid) TO relay_app;
     COMMIT;
   `);

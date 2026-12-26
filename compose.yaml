@@ -46,6 +46,7 @@ services:
       PGDATABASE: relay
       PGUSER: relay_app
       PGPASSWORD: ${RELAY_APP_PASSWORD:?Create .env first}
+      RELAY_RAW_LIMIT_BYTES: ${RELAY_RAW_LIMIT_BYTES:-0}
       RELAY_LISTEN: 0.0.0.0
       RELAY_PROXY: "1"
       RELAY_ORIGIN: ${RELAY_ORIGIN:?Set the exact HTTPS origin}
@@ -59,6 +60,20 @@ services:
       interval: 5s
       timeout: 4s
       retries: 20
+
+  worker:
+    image: ${COMPOSE_PROJECT_NAME}-api:local
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["node", "src/worker.ts"]
+    environment:
+      PGHOST: database
+      PGDATABASE: relay
+      PGUSER: relay_app
+      PGPASSWORD: ${RELAY_APP_PASSWORD:?Create .env first}
 
   web:
     build:

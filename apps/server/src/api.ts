@@ -1,3 +1,4 @@
+import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
 import { createHash } from 'node:crypto';
 import Fastify from 'fastify';
@@ -27,6 +28,7 @@ export function buildApi(env: Environment, readReport: Report) {
     ajv: { customOptions: { coerceTypes: false } },
   });
   api.register(rateLimit, { global: false });
+  api.register(websocket, { options: { maxPayload: 1024 } });
   api.get('/health', async () => ({ status: 'ok' }));
 
   // Deployment caps are independent of database switches. Unknown values deny.
