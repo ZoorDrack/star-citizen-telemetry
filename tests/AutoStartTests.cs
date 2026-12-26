@@ -10,7 +10,7 @@ public sealed class AutoStartTests
     {
         public WindowsFactAttribute()
         {
-            if (!OperatingSystem.IsWindows()) Skip = "Requires the Windows registry.";
+            if (!OperatingSystem.IsWindows()) Skip = "Requires Windows.";
         }
     }
 
@@ -26,8 +26,6 @@ public sealed class AutoStartTests
         dynamic task = definition;
         Assert.True(startup.Matches(definition));
         Assert.False(new ElevatedStart(@"D:\Other\Relay.exe").Matches(definition));
-        Assert.Equal(sid, (string)task.Principal.UserId);
-        Assert.Equal(sid, (string)task.Triggers[1].UserId);
         Assert.Equal(Path.GetDirectoryName(executable), (string)task.Actions[1].WorkingDirectory);
         Assert.False((bool)task.Settings.DisallowStartIfOnBatteries);
         Assert.False((bool)task.Settings.StopIfGoingOnBatteries);
@@ -36,6 +34,9 @@ public sealed class AutoStartTests
         dynamic folder = scheduler.GetFolder(@"\");
         folder.RegisterTaskDefinition($"Relay-Test-{Guid.NewGuid():N}", definition, 1, sid, null, 3, null);
         task.Triggers[1].Enabled = false;
+        Assert.False(startup.Matches(definition));
+        task.Triggers[1].Enabled = true;
+        task.Triggers[1].UserId = "S-1-5-18";
         Assert.False(startup.Matches(definition));
     }
 

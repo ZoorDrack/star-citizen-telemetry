@@ -82,11 +82,23 @@ internal sealed class ElevatedStart(string executable)
     internal bool Matches(object definition)
     {
         dynamic task = definition;
+        var sid = CurrentSid();
         return task.Principal.RunLevel == Highest && task.Principal.LogonType == InteractiveToken &&
+            SameUser((string?)task.Principal.UserId, sid) &&
             task.Triggers.Count == 1 && task.Triggers[1].Type == LogonTrigger && task.Triggers[1].Enabled &&
+            SameUser((string?)task.Triggers[1].UserId, sid) &&
             task.Actions.Count == 1 && task.Actions[1].Type == Execute &&
             string.IsNullOrEmpty((string?)task.Actions[1].Arguments) &&
             string.Equals((string)task.Actions[1].Path, executable, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Scheduler may return the account name even when we supplied a SID.
+    private static bool SameUser(string? account, string sid)
+    {
+        if (string.IsNullOrWhiteSpace(account)) return false;
+        if (account == sid) return true;
+        try { return new NTAccount(account).Translate(typeof(SecurityIdentifier)).Value == sid; }
+        catch (IdentityNotMappedException) { return false; }
     }
 
     public void Set(bool enabled)
